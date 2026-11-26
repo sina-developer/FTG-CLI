@@ -1,0 +1,446 @@
+import type { FieldDef, ModelDef, OperationDef, OperationKind, Shape, TransformStep } from "../../core/types";
+import { SCHEMA_FORMAT } from "../../core/version";
+import { widgetMetas } from "../../widgets/metas";
+import type { WidgetMeta } from "../../widgets/types";
+import { CliError } from "../util/output";
+import { camel } from "../util/paths";
+import { deref, type Json, type LoadedSpec } from "./load";
+
+const METHODS = ["get", "post", "put", "patch", "delete"] as const;
+type Method = (typeof METHODS)[number];
+
+export type OperationInfo = {
+  operationId: string;
+  method: Uppercase<Method>;
+  path: string;
+  /** The resource: the operation's single tag. */
+  tag: string;
+  summary: string;
+  /** What ftg builds from it. */
+  target: "create-form" | "edit-form" | "table" | "row-action" | "none";
+  deprecated: boolean;
+};
+
+/** Minor-unit digits per currency. Anything not listed uses 2. */
+const CURRENCY_EXPONENT: Record<string, number> = {
+  IRR: 0, JPY: 0, KRW: 0, VND: 0, IDR: 0, CLP: 0, ISK: 0, HUF: 0, UGX: 0, XAF: 0, XOF: 0,
+  BHD: 3, KWD: 3, OMR: 3, JOD: 3, TND: 3, IQD: 3, LYD: 3,
+};
+
+export function operationsOf(doc: Json): { path: string; method: Method; op: Json; pathItem: Json }[] {
+  const out: { path: string; method: Method; op: Json; pathItem: Json }[] = [];
+  for (const [path, item] of Object.entries((doc.paths ?? {}) as Record<string, Json>)) {
+    for (const method of METHODS) {
+      const op = item?.[method];
+      if (op && typeof op === "object") out.push({ path, method, op: op as Json, pathItem: item });
+    }
+  }
+  return out;
+}
+
+function hasJsonBody(doc: Json, op: Json): boolean {
+  const body = deref(doc, op.requestBody).node;
+  return Boolean(body.content && typeof body.content === "object" && Object.keys(body.content as Json).length > 0);
+}
+
+/** Every operation in the spec with what ftg can build from it, in spec order. */
+export function listOperations(spec: LoadedSpec): OperationInfo[] {
+  return operationsOf(spec.doc).map(({ path, method, op }) => {
+    const itemPath = /\{[^}]+\}$/.test(path);
+    let target: OperationInfo["target"] = "none";
+    if (method === "post" && hasJsonBody(spec.doc, op)) target = "create-form";
+    else if ((method === "put" || method === "patch") && hasJsonBody(spec.doc, op)) target = "edit-form";
+    else if (method === "get" && !itemPath) target = "table";
+    else if (method === "delete") target = "row-action";
+    const tags = Array.isArray(op.tags) ? (op.tags as unknown[]) : [];
+    return {
+      operationId: String(op.operationId ?? ""),
+      method: method.toUpperCase() as Uppercase<Method>,
+      path,
+      tag: String(tags[0] ?? "Untagged"),
+      summary: String(op.summary ?? ""),
+      target,
+      deprecated: op.deprecated === true,
+    };
+  });
+}
+
+/** Presentation facts read from the spec. They belong to the View, so they stay out of the Model. */
+export type FieldHints = { title?: string; description?: string; enumLabels?: Record<string, string> };
+
+type Converted = { def: FieldDef; hints: FieldHints };
+
+export function convert(doc: Json, schemaNode: unknown, required: boolean, depth = 0): Converted {
+  const { node: resolved, name } = deref(doc, schemaNode);
+  let node = resolved;
+
+  // `allOf` with one object (a common way to attach a description to a $ref) is merged.
+  if (Array.isArray(node.allOf)) {
+    const merged: Json = { ...node };
+    delete merged.allOf;
+    const properties: Json = {};
+    const requiredNames: string[] = [];
+    let refName = name;
+    for (const part of node.allOf as unknown[]) {
+      const sub = deref(doc, part);
+      refName ??= sub.name;
+      Object.assign(properties, (sub.node.properties as Json) ?? {});
+      requiredNames.push(...((sub.node.required as string[]) ?? []));
+      for (const [key, value] of Object.entries(sub.node)) {
+        if (key !== "properties" && key !== "required" && !(key in merged)) merged[key] = value;
+      }
+    }
+    if (Object.keys(properties).length > 0) {
+      merged.properties = { ...properties, ...((node.properties as Json) ?? {}) };
+      merged.required = [...new Set([...requiredNames, ...((node.required as string[]) ?? [])])];
+    }
+    node = merged;
+    return finish(doc, node, refName, required, depth);
+  }
+  return finish(doc, node, name, required, depth);
+}
+
+function finish(doc: Json, node: Json, name: string | undefined, required: boolean, depth: number): Converted {
+  // 3.1 writes nullability as a type list, 3.0 as `nullable: true`.
+  const types = Array.isArray(node.type) ? (node.type as string[]) : node.type ? [String(node.type)] : [];
+  const nullable = types.includes("null") || node.nullable === true;
+  const rawType = types.find((type) => type !== "null") ?? (node.properties ? "object" : node.enum ? "string" : "string");
+  const format = typeof node.format === "string" ? node.format : undefined;
+
+  const def: FieldDef = { type: "string", required };
+  if (nullable) def.nullable = true;
+  if (node.readOnly === true) def.readOnly = true;
+  if (node.writeOnly === true) def.writeOnly = true;
+
+  if (Array.isArray(node.enum)) {
+    def.type = "enum";
+    def.values = (node.enum as unknown[]).filter((value) => value !== null).map(String);
+    if (name) def.enumName = name;
+  } else if (rawType === "string") {
+    if (format === "date") def.type = "date";
+    else if (format === "date-time") def.type = "datetime";
+    else {
+      def.type = "string";
+      if (format) def.format = format;
+    }
+  } else if (rawType === "integer" || rawType === "number") {
+    def.type = rawType;
+    if (format) def.format = format;
+  } else if (rawType === "boolean") {
+    def.type = "boolean";
+  } else if (rawType === "array") {
+    def.type = "array";
+    if (node.items && depth < 4) def.items = convert(doc, node.items, true, depth + 1).def;
+  } else if (rawType === "object") {
+    def.type = "object";
+    if (depth < 4) def.fields = shapeFields(doc, node, depth + 1).fields;
+  }
+
+  for (const key of ["minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems"] as const) {
+    if (typeof node[key] === "number") def[key] = node[key] as number;
+  }
+  if (typeof node.pattern === "string") def.pattern = node.pattern;
+
+  const money = node["x-money"] as Json | undefined;
+  if (money && typeof money === "object") {
+    const currency = typeof money.currency === "string" ? money.currency : undefined;
+    def.money = {
+      unit: money.unit === "major" ? "major" : "minor",
+      ...(currency ? { currency } : {}),
+      ...(typeof money.currencyField === "string" ? { currencyField: money.currencyField } : {}),
+      exponent: currency ? (CURRENCY_EXPONENT[currency] ?? 2) : 2,
+    };
+  }
+  if (node.example !== undefined) def.example = node.example;
+
+  const hints: FieldHints = {};
+  if (typeof node.title === "string") hints.title = node.title;
+  if (typeof node.description === "string") hints.description = node.description;
+  const labels = node["x-enum-labels"];
+  if (labels && typeof labels === "object") hints.enumLabels = labels as Record<string, string>;
+  return { def, hints };
+}
+
+export function shapeFields(doc: Json, schemaNode: unknown, depth = 0): { fields: Record<string, FieldDef>; hints: Record<string, FieldHints>; name?: string } {
+  const { node, name } = deref(doc, schemaNode);
+  const merged = Array.isArray(node.allOf) ? mergeAllOf(doc, node) : node;
+  const requiredNames = new Set((merged.required as string[]) ?? []);
+  const fields: Record<string, FieldDef> = {};
+  const hints: Record<string, FieldHints> = {};
+  for (const [key, value] of Object.entries((merged.properties ?? {}) as Json)) {
+    const converted = convert(doc, value, requiredNames.has(key), depth);
+    fields[key] = converted.def;
+    hints[key] = converted.hints;
+  }
+  return { fields, hints, name };
+}
+
+function mergeAllOf(doc: Json, node: Json): Json {
+  const properties: Json = {};
+  const required: string[] = [];
+  for (const part of node.allOf as unknown[]) {
+    const sub = deref(doc, part).node;
+    const flat = Array.isArray(sub.allOf) ? mergeAllOf(doc, sub) : sub;
+    Object.assign(properties, (flat.properties as Json) ?? {});
+    required.push(...((flat.required as string[]) ?? []));
+  }
+  return {
+    ...node,
+    properties: { ...properties, ...((node.properties as Json) ?? {}) },
+    required: [...new Set([...required, ...((node.required as string[]) ?? [])])],
+  };
+}
+
+export function jsonSchemaOf(doc: Json, container: unknown): unknown {
+  const content = (deref(doc, container).node.content ?? {}) as Record<string, Json>;
+  const media = content["application/json"] ?? Object.values(content)[0];
+  return media?.schema;
+}
+
+export function successResponse(doc: Json, op: Json): unknown {
+  const responses = (op.responses ?? {}) as Record<string, unknown>;
+  const status = Object.keys(responses).find((code) => /^2\d\d$/.test(code) && jsonSchemaOf(doc, responses[code]));
+  return status ? jsonSchemaOf(doc, responses[status]) : undefined;
+}
+
+/** Picks the default widget for a field: the highest `match` score, the first one on a tie. */
+export function pickWidget(field: FieldDef, name: string, metas: WidgetMeta[] = widgetMetas): WidgetMeta {
+  let best: WidgetMeta | undefined;
+  let bestScore = 0;
+  for (const meta of metas) {
+    const score = meta.match(field, name);
+    if (score > bestScore) {
+      best = meta;
+      bestScore = score;
+    }
+  }
+  if (!best) throw new Error(`No widget matches field "${name}" (${field.type}).`);
+  return best;
+}
+
+export type Diagnostic = { code: string; message: string; fix?: string; field?: string; operation?: string };
+
+export type ResourceIR = {
+  /** camelCase resource name, from the tag. */
+  resource: string;
+  tag: string;
+  /** The entity schema: the read shape and nothing else. */
+  model: ModelDef;
+  /** The API contract of each chosen operation, by operationId. */
+  operations: Record<string, OperationDef>;
+  /** Per operation, per write field. */
+  hints: Record<string, Record<string, FieldHints>>;
+  warnings: Diagnostic[];
+  /** Write fields with no source in the read shape, per operation. A transform must be written by hand. */
+  unpaired: Record<string, string[]>;
+};
+
+/** Builds the Model of one entity and the API contract of each chosen operation. Deterministic: same spec, same output. */
+export function buildResource(spec: LoadedSpec, tag: string, operationIds: string[], api: string): ResourceIR {
+  const doc = spec.doc;
+  const all = operationsOf(doc);
+  const resource = camel(tag);
+  const warnings: Diagnostic[] = [];
+  const unpaired: Record<string, string[]> = {};
+  const hints: ResourceIR["hints"] = {};
+  const operations: Record<string, OperationDef> = {};
+  let read: Shape | undefined;
+
+  // Stable order: as listed in the spec, not as selected.
+  const ordered = all.filter((entry) => operationIds.includes(String(entry.op.operationId)));
+  for (const id of operationIds) {
+    if (!ordered.some((entry) => entry.op.operationId === id)) {
+      throw new CliError({
+        code: "OPERATION_NOT_FOUND",
+        message: `The spec has no operation "${id}".`,
+        fix: `Use one of: ${all.map((entry) => entry.op.operationId).filter(Boolean).join(", ")}`,
+        operation: id,
+      });
+    }
+  }
+
+  for (const { path, method, op } of ordered) {
+    const operationId = String(op.operationId);
+    if (method !== "post" && method !== "put" && method !== "patch") {
+      throw new CliError({
+        code: "OPERATION_NOT_A_FORM",
+        message: `"${operationId}" is ${method.toUpperCase()} ${path}; forms are generated from POST, PUT and PATCH.`,
+        fix: "Pick a POST (create) or PUT/PATCH (edit) operation.",
+        operation: operationId,
+      });
+    }
+    const bodySchema = jsonSchemaOf(doc, op.requestBody);
+    if (!bodySchema) {
+      throw new CliError({
+        code: "OPERATION_NO_BODY",
+        message: `"${operationId}" has no JSON request body, so there is nothing to build a form from.`,
+        fix: "Add a requestBody that references a named schema (see openapi-backend-rules.md, section 4).",
+        operation: operationId,
+      });
+    }
+    const body = deref(doc, bodySchema).node;
+    if ((body.oneOf || body.anyOf) && !body.properties) {
+      throw new CliError({
+        code: "OPERATION_UNION_BODY",
+        message: `"${operationId}" has a oneOf/anyOf request body; a form cannot know which fields to show.`,
+        fix: "Use separate endpoints or a single object schema (see openapi-backend-rules.md, section 12).",
+        operation: operationId,
+      });
+    }
+
+    const write = shapeFields(doc, bodySchema);
+    if (!write.name) {
+      warnings.push({
+        code: "INLINE_SCHEMA",
+        operation: operationId,
+        message: `"${operationId}" has an inline request body schema.`,
+        fix: "Reference a named schema in components/schemas so generated types keep stable names.",
+      });
+    }
+    hints[operationId] = write.hints;
+
+    const kind: OperationKind = method === "post" ? "create" : method === "put" ? "update" : "patch";
+    const responseSchema = successResponse(doc, op);
+    const responseName = responseSchema ? deref(doc, responseSchema).name : undefined;
+
+    // The read shape: the paired GET for edits, the operation's own response for creates.
+    let readSchema: unknown = responseSchema;
+    let readOperation: OperationDef["readOperation"];
+    if (kind !== "create") {
+      const getter = all.find((entry) => entry.path === path && entry.method === "get");
+      if (getter) {
+        readOperation = { operationId: String(getter.op.operationId), path };
+        readSchema = successResponse(doc, getter.op) ?? responseSchema;
+      } else {
+        warnings.push({
+          code: "NO_READ_OPERATION",
+          operation: operationId,
+          message: `"${operationId}" has no matching GET ${path}, so the edit form cannot load its values.`,
+          fix: `Add GET ${path} to the spec, or pass the record to <FtgForm initial={...}>.`,
+        });
+      }
+    }
+    const readShape = readSchema ? shapeFields(doc, readSchema) : undefined;
+    if (readShape && (!read || kind !== "create")) {
+      read = { ...(readShape.name ? { schema: readShape.name } : {}), fields: readShape.fields };
+    }
+    const readFields = readShape?.fields ?? {};
+
+    const toForm: TransformStep[] = [];
+    const toWrite: TransformStep[] = [];
+    const missing: string[] = [];
+    /** Fields that exist only to be sent back (a version): a PATCH sends them even when nothing else of them changed. */
+    const carried: string[] = [];
+
+    for (const [name, field] of Object.entries(write.fields)) {
+      // `<name>Id` in the write shape pairs with `<name>` in the read shape.
+      const relationName = name.endsWith("Id") ? name.slice(0, -2) : undefined;
+      const related = relationName ? readFields[relationName] : undefined;
+      if (relationName && related?.type === "object" && related.fields?.id) {
+        const relatedSchema = readSchema
+          ? deref(doc, ((deref(doc, readSchema).node.properties ?? {}) as Json)[relationName]).name
+          : undefined;
+        field.relation = {
+          readField: relationName,
+          idKey: "id",
+          ...(related.fields.name ? { labelKey: "name" } : related.fields.title ? { labelKey: "title" } : {}),
+          ...(relatedSchema ? { schema: relatedSchema } : {}),
+        };
+      }
+
+      const widget = pickWidget(field, name);
+      const extra = widget.transforms?.(name, field) ?? {};
+      if (widget.hidden) carried.push(name);
+
+      if (kind !== "create") {
+        if (field.relation) {
+          toForm.push({ kind: "nestedId", field: name, from: field.relation.readField, idKey: field.relation.idKey });
+        } else if (name in readFields) {
+          toForm.push({ kind: "copy", field: name });
+        } else {
+          missing.push(name);
+        }
+        if (field.relation || name in readFields) toForm.push(...(extra.toForm ?? []));
+      }
+
+      toWrite.push(...(extra.toWrite ?? []));
+      // A list of lines gets the same steps as the form itself, applied to the fields of each line.
+      if (field.type === "array" && field.items?.type === "object") {
+        const lineRead = readFields[name]?.items?.fields ?? {};
+        const lineToForm: TransformStep[] = [];
+        const lineToWrite: TransformStep[] = [];
+        for (const [sub, subField] of Object.entries(field.items.fields ?? {})) {
+          const subRelation = sub.endsWith("Id") ? sub.slice(0, -2) : undefined;
+          const subRelated = subRelation ? lineRead[subRelation] : undefined;
+          if (subRelation && subRelated?.type === "object" && subRelated.fields?.id) {
+            subField.relation = { readField: subRelation, idKey: "id", ...(subRelated.fields.name ? { labelKey: "name" } : subRelated.fields.title ? { labelKey: "title" } : {}) };
+          }
+          const subExtra = pickWidget(subField, sub).transforms?.(sub, subField) ?? {};
+          if (kind !== "create") {
+            if (subField.relation) lineToForm.push({ kind: "nestedId", field: sub, from: subField.relation.readField, idKey: subField.relation.idKey });
+            else if (sub in lineRead) lineToForm.push({ kind: "copy", field: sub });
+            if (subField.relation || sub in lineRead) lineToForm.push(...(subExtra.toForm ?? []));
+          }
+          lineToWrite.push(...(subExtra.toWrite ?? []));
+          if (subField.type !== "boolean") {
+            lineToWrite.push({ kind: "emptyToNull", field: sub, ...(subField.nullable ? { nullable: true } : {}), ...(subField.required ? { required: true } : {}) });
+          }
+        }
+        if (kind !== "create" && name in readFields) toForm.push({ kind: "items", field: name, steps: lineToForm });
+        toWrite.push({ kind: "items", field: name, steps: lineToWrite });
+      }
+      if (field.type !== "boolean") {
+        toWrite.push({
+          kind: "emptyToNull",
+          field: name,
+          ...(field.nullable ? { nullable: true } : {}),
+          ...(field.required ? { required: true } : {}),
+        });
+      }
+    }
+
+    if (missing.length > 0) {
+      unpaired[operationId] = missing;
+      for (const name of missing) {
+        warnings.push({
+          code: "UNPAIRED_FIELD",
+          operation: operationId,
+          field: name,
+          message: `"${name}" is in the write shape of "${operationId}" but has no matching field in the read shape; the edit form starts with it empty.`,
+          fix: `Add a toForm transform for "${name}" in the feature's api file (<feature>.api.ts), or name the fields so they pair (see openapi-backend-rules.md, section 8).`,
+        });
+      }
+    }
+
+    const responses = Object.keys((op.responses ?? {}) as Json);
+    const validationErrorStatus = responses.filter((code) => code === "400" || code === "422").map(Number);
+
+    operations[operationId] = {
+      format: SCHEMA_FORMAT,
+      id: operationId,
+      api,
+      entity: resource,
+      kind,
+      method: method.toUpperCase() as OperationDef["method"],
+      path,
+      write: { ...(write.name ? { schema: write.name } : {}), fields: write.fields },
+      ...(responseName ? { response: responseName } : {}),
+      ...(readOperation ? { readOperation } : {}),
+      toForm,
+      toWrite,
+      ...(validationErrorStatus.length > 0 ? { validationErrorStatus } : {}),
+      // A PATCH changes what it is given and leaves the rest: only what the user changed is sent.
+      ...(kind === "patch" ? { partial: true, ...(carried.length > 0 ? { alwaysSend: carried } : {}) } : {}),
+    };
+  }
+
+  return {
+    resource,
+    tag,
+    model: { format: SCHEMA_FORMAT, entity: resource, ...(read?.schema ? { schema: read.schema } : {}), fields: read?.fields ?? {} },
+    operations,
+    hints,
+    warnings,
+    unpaired,
+  };
+}

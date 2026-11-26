@@ -1,0 +1,221 @@
+import { planSkill } from "./skill";
+import path from "node:path";
+import type { FtgConfig } from "../../core/types";
+import { PACKAGE_NAME } from "../../core/version";
+import { configExists, configFile, CONFIG_FILE, findProjectRoot, loadConfig } from "../project/config";
+import { detectWorkspace, hasDependency, readPackageJson } from "../project/detect";
+import { inspectShadcn, runShadcn, shadcnCommand, uiFile } from "../project/shadcn";
+import { CliError, missingFlag, type CommandResult } from "../util/output";
+import { relativePosix } from "../util/paths";
+import { commit, plan, type PlannedFile } from "../write";
+import { existsSync } from "node:fs";
+
+export type InitOptions = {
+  cwd: string;
+  root?: string;
+  /** Folder that holds feature folders (default: src/features). */
+  features?: string;
+  /** Folder that holds entity folders (default: src/entities). */
+  entities?: string;
+  api?: string;
+  locales?: string[];
+  /** Also make sure the UI kit has what tables draw with. */
+  tables?: boolean;
+  /** Run the shadcn CLI without asking (init and missing components). */
+  installShadcn?: boolean;
+  dryRun?: boolean;
+  /** Install the skill that teaches an AI assistant how to work with ftg here (default: true). */
+  skill?: boolean;
+  /** Present only in a terminal. Without them every answer must come from a flag. */
+  ask?: {
+    root: (suggested: string) => Promise<string>;
+    /** `what` is "init" (shadcn is not set up) or "add" (components are missing). */
+    shadcn: (what: "init" | "add", command: string, components: string[]) => Promise<boolean>;
+  };
+};
+
+export const WHY_SHADCN =
+  "ftg draws every form with your project's own components, so forms follow your theme and stay yours to restyle. " +
+  "It uses shadcn/ui for that: the components are copied into your repo, not hidden in a dependency.";
+
+function conventionsFile(): string {
+  return `import { defineConventions } from "${PACKAGE_NAME}";
+
+// How this backend talks. Change only what differs from the preset.
+export default defineConventions({
+  preset: "generic",
+  // Where validation errors are in an error response, so forms can put them on the right fields.
+  validationErrors: {
+    status: [400, 422],
+    errorsPath: "errors",
+    fieldKey: "field",
+    messageKey: "message",
+    codeKey: "code",
+    messagePath: "message",
+  },
+});
+`;
+}
+
+function registryFile(): string {
+  return `import type { DataSource, WidgetComponent } from "${PACKAGE_NAME}/form";
+
+// Project extensions, referenced from schemas by name. Pass them to <FtgProvider>, and list
+// the names under \`registry\` in ${CONFIG_FILE} so \`ftg validate\` can check references.
+
+/** Custom inputs: \`widget: "my-widget"\` in a form. */
+export const widgets: Record<string, WidgetComponent> = {};
+
+/** Option loaders: \`dataSource: "country.options"\` in a form. */
+export const dataSources: Record<string, DataSource> = {};
+`;
+}
+
+export async function runInit(options: InitOptions): Promise<CommandResult> {
+  const projectRoot = findProjectRoot(options.cwd);
+  const pkg = readPackageJson(projectRoot);
+
+  const workspace = detectWorkspace(projectRoot);
+  if (workspace && !hasDependency(pkg, "react")) {
+    const apps = workspace.apps.map((app) => app.dir).join(", ") || "none found";
+    throw new CliError({
+      code: "WORKSPACE_ROOT",
+      message: `${projectRoot} is a monorepo root (${workspace.marker}), not an app.`,
+      fix: `Run ftg inside the app that will show the forms, or pass --cwd <app folder>. React apps here: ${apps}.`,
+      apps: workspace.apps,
+    });
+  }
+
+  // Re-running is safe: an existing config decides the root, nothing is asked again.
+  let config: FtgConfig;
+  const hadConfig = configExists(projectRoot);
+  if (hadConfig) {
+    config = (await loadConfig(projectRoot)).config;
+  } else {
+    const src = existsSync(path.join(projectRoot, "src")) ? "src/" : "";
+    const suggested = `${src}ftg`;
+    const folder = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "");
+    const root = folder(options.root ?? (options.ask ? await options.ask.root(suggested) : suggested));
+    if (path.isAbsolute(root) || root.startsWith("..")) {
+      throw new CliError({
+        code: "ROOT_OUTSIDE_PROJECT",
+        message: `--root must be a folder inside the project, got "${root}".`,
+        fix: "Use a relative path such as src/ftg.",
+      });
+    }
+    const api = options.api ?? "core";
+    const locales = options.locales?.length ? options.locales : ["en"];
+    config = {
+      root,
+      paths: {
+        feature: `${folder(options.features ?? `${src}features`)}/{feature}`,
+        entity: `${folder(options.entities ?? `${src}entities`)}/{entity}`,
+      },
+      // Catalogs are per app, not per feature: translators work on one file per locale.
+      messages: `${src}messages`,
+      locales,
+      defaultLocale: locales[0] as string,
+      apis: { [api]: { conventions: `${root}/apis/${api}/conventions.ts` } },
+      defaultApi: api,
+      ui: { kit: "shadcn", importPath: "@/components/ui" },
+      registry: { widgets: [], dataSources: [], transforms: [] },
+    };
+  }
+
+  // shadcn/ui is required: it is what the forms are drawn with.
+  const ran: string[] = [];
+  const scope = { tables: options.tables === true };
+  let shadcn = inspectShadcn(projectRoot, scope);
+  const ensure = async (what: "init" | "add", args: string[], components: string[]) => {
+    const command = shadcnCommand(args);
+    if (options.dryRun) {
+      ran.push(`(dry run) ${command}`);
+      return;
+    }
+    let approved = options.installShadcn === true;
+    if (!approved) {
+      if (!options.ask) {
+        throw missingFlag(
+          "install-shadcn",
+          what === "init"
+            ? `shadcn/ui is not set up in this project (no components.json). ${WHY_SHADCN}`
+            : `these shadcn/ui components are missing: ${components.join(", ")}.`,
+        );
+      }
+      approved = await options.ask.shadcn(what, command, components);
+    }
+    if (!approved) {
+      throw new CliError({
+        code: "SHADCN_REQUIRED",
+        message: what === "init" ? "shadcn/ui is required and was not installed. Nothing was changed." : `Required components were not installed: ${components.join(", ")}. Nothing was changed.`,
+        fix: `Run \`${command}\` yourself, then run ftg again.`,
+      });
+    }
+    const code = await runShadcn(projectRoot, args);
+    if (code !== 0) {
+      throw new CliError({
+        code: "SHADCN_FAILED",
+        message: `\`${command}\` exited with code ${code}.`,
+        fix: "Fix the error shown above, then run ftg again.",
+      });
+    }
+    ran.push(command);
+  };
+
+  if (!shadcn.installed) {
+    await ensure("init", ["init"], []);
+    if (!options.dryRun) shadcn = inspectShadcn(projectRoot, scope);
+  }
+  if (shadcn.installed && shadcn.missing.length > 0) {
+    await ensure("add", ["add", ...shadcn.missing, "--yes"], shadcn.missing);
+    if (!options.dryRun) shadcn = inspectShadcn(projectRoot, scope);
+  }
+  if (!hadConfig) config.ui.importPath = shadcn.importPath;
+
+  const root = path.resolve(projectRoot, config.root);
+  const file = (absolute: string, content: string): PlannedFile => ({
+    path: absolute,
+    rel: relativePosix(projectRoot, absolute),
+    content,
+    kind: "once",
+  });
+  const files: PlannedFile[] = [
+    file(path.join(projectRoot, CONFIG_FILE), configFile(config)),
+    file(path.join(root, "ftg.ui.ts"), uiFile(config.ui.importPath, scope)),
+    ...Object.entries(config.apis).map(([, api]) => file(path.resolve(projectRoot, api.conventions), conventionsFile())),
+    file(path.join(root, "registry", "index.ts"), registryFile()),
+    file(path.join(root, "templates", ".gitkeep"), ""),
+    ...config.locales.map((locale) => file(path.resolve(projectRoot, config.messages, `${locale}.json`), "{}\n")),
+  ];
+
+  const items = await plan(files);
+  // The skill goes in with the rest. A skill file someone edited is left as it is: init never asks about it.
+  const skill = options.skill === false ? undefined : await planSkill(projectRoot, { onConflict: "keep" });
+  if (skill) items.push(...skill.items);
+  if (!options.dryRun) await commit(items);
+
+  const nextSteps: string[] = [];
+  if (!hasDependency(pkg, PACKAGE_NAME)) nextSteps.push(`Add ${PACKAGE_NAME} to this project's dependencies.`);
+  if (!hasDependency(pkg, "react-hook-form")) nextSteps.push("Install the form engine's peer dependency: react-hook-form.");
+  nextSteps.push(
+    `Let Tailwind see the engine's classes: add \`@source "<path to>/node_modules/${PACKAGE_NAME}/dist";\` after \`@import "tailwindcss";\` in your global CSS.`,
+    `Wrap the app once: <FtgProvider ui={ui} apis={{ ${config.defaultApi}: { request } }}> with \`ui\` from ${config.root}/ftg.ui.ts.`,
+    `Generate a form: \`ftg create\`. Each form goes into its own feature (${config.paths.feature}), its model into the entity (${config.paths.entity}).`,
+  );
+  if (skill) {
+    nextSteps.push(
+      `AI assistants: a skill that explains ftg is in ${skill.dir}. Commit it with the project, run \`ftg skill\` after upgrading ftg, and \`ftg skill --agents\` to point other assistants at it from AGENTS.md.`,
+    );
+  }
+
+  return {
+    ok: true,
+    command: "init",
+    dryRun: options.dryRun === true,
+    projectRoot,
+    root: config.root,
+    shadcn: { installed: shadcn.installed, importPath: shadcn.importPath, missing: shadcn.missing, ran },
+    files: items.map((item) => ({ path: item.rel, action: item.action })),
+    nextSteps,
+  };
+}

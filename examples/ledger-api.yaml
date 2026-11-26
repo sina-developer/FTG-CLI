@@ -1,0 +1,71 @@
+openapi: 3.1.0
+info:
+  title: Ledger API
+  version: 1.0.0
+  description: >
+    A small example for tables with levels and totals: a chart of accounts whose rows hold their
+    children, and departments whose rows name their parent. Both endpoints return the whole list.
+servers:
+  - url: /api
+paths:
+  /accounts:
+    get:
+      operationId: listAccounts
+      tags: [Account]
+      summary: The chart of accounts, as a tree
+      responses:
+        "200":
+          description: Top-level accounts, each with its children
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Account' }
+  /departments:
+    get:
+      operationId: listDepartments
+      tags: [Department]
+      summary: Every department, flat
+      responses:
+        "200":
+          description: All departments
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Department' }
+
+components:
+  schemas:
+    AccountType:
+      type: string
+      enum: [asset, liability, equity, income, expense]
+    Account:
+      type: object
+      required: [id, code, name, type, active, balance]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        code: { type: string, title: Code }
+        name: { type: string, title: Name }
+        type: { $ref: '#/components/schemas/AccountType' }
+        active: { type: boolean, title: Active }
+        balance: { type: integer, format: int64, title: Balance, x-money: { unit: minor, currency: USD } }
+        entries: { type: integer, title: Entries }
+        notes: { type: [string, "null"], title: Notes }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/Account' }
+    DepartmentKind:
+      type: string
+      enum: [operations, sales, support]
+    Department:
+      type: object
+      required: [id, name, kind, active, headcount]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, title: Name }
+        kind: { $ref: '#/components/schemas/DepartmentKind' }
+        active: { type: boolean, title: Active }
+        parentId: { type: [string, "null"], format: uuid, title: Parent }
+        headcount: { type: integer, title: Headcount }
+        budget: { type: integer, format: int64, title: Budget, x-money: { unit: minor, currency: USD } }

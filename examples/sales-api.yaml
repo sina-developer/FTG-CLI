@@ -1,0 +1,275 @@
+openapi: 3.1.0
+info:
+  title: Sales API
+  version: 1.0.0
+  description: >
+    A small example for forms with lines and for editing rows in place: invoices whose request
+    body holds a list of lines, with the usual list, read, update and delete endpoints.
+servers:
+  - url: /api
+paths:
+  /invoices:
+    get:
+      operationId: listInvoices
+      tags: [Invoice]
+      summary: Invoices, a page at a time
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/InvoiceStatus' } }
+      responses:
+        "200":
+          description: One page of invoices
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoicePage' }
+    post:
+      operationId: createInvoice
+      tags: [Invoice]
+      summary: Create an invoice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvoiceCreate' }
+      responses:
+        "201":
+          description: The created invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+        "422": { $ref: '#/components/responses/ValidationError' }
+  /invoices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getInvoice
+      tags: [Invoice]
+      responses:
+        "200":
+          description: One invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+    put:
+      operationId: updateInvoice
+      tags: [Invoice]
+      summary: Replace an invoice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvoiceUpdate' }
+      responses:
+        "200":
+          description: The saved invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+        "409": { description: The invoice was changed by someone else }
+        "422": { $ref: '#/components/responses/ValidationError' }
+    delete:
+      operationId: deleteInvoice
+      tags: [Invoice]
+      responses:
+        "204": { description: Deleted }
+
+  /customers:
+    get:
+      operationId: listCustomers
+      tags: [Customer]
+      summary: Customers, a page at a time
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: One page of customers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerPage' }
+  /customers/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getCustomer
+      tags: [Customer]
+      responses:
+        "200":
+          description: One customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+    put:
+      operationId: updateCustomer
+      tags: [Customer]
+      summary: Replace a customer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerUpdate' }
+      responses:
+        "200":
+          description: The saved customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        "409": { description: The customer was changed by someone else }
+        "422": { $ref: '#/components/responses/ValidationError' }
+    patch:
+      operationId: patchCustomer
+      tags: [Customer]
+      summary: Change some fields of a customer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerPatch' }
+      responses:
+        "200":
+          description: The saved customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        "409": { description: The customer was changed by someone else }
+        "422": { $ref: '#/components/responses/ValidationError' }
+
+components:
+  responses:
+    ValidationError:
+      description: The request body is not valid
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string }
+              errors:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    field: { type: string }
+                    message: { type: string }
+  schemas:
+    InvoiceStatus:
+      type: string
+      enum: [draft, sent, paid]
+    InvoiceLine:
+      type: object
+      required: [id, description, quantity, unitPrice]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        description: { type: string, title: Description }
+        quantity: { type: integer, title: Quantity }
+        unitPrice: { type: integer, format: int64, title: Unit price, x-money: { unit: minor, currency: USD } }
+        taxable: { type: boolean, title: Taxable }
+    InvoiceLineInput:
+      type: object
+      additionalProperties: false
+      required: [description, quantity, unitPrice]
+      properties:
+        description: { type: string, minLength: 1, maxLength: 200, title: Description }
+        quantity: { type: integer, minimum: 1, title: Quantity }
+        unitPrice: { type: integer, format: int64, minimum: 0, title: Unit price, x-money: { unit: minor, currency: USD } }
+        taxable: { type: boolean, title: Taxable }
+    Invoice:
+      type: object
+      required: [id, number, customer, status, lines, total, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        number: { type: string, title: Number }
+        customer: { type: string, title: Customer }
+        status: { $ref: '#/components/schemas/InvoiceStatus' }
+        issuedOn: { type: [string, "null"], format: date, title: Issued on }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/InvoiceLine' }
+        total: { type: integer, format: int64, readOnly: true, title: Total, x-money: { unit: minor, currency: USD } }
+        version: { type: integer, readOnly: true }
+    InvoiceCreate:
+      type: object
+      additionalProperties: false
+      required: [number, customer, status, lines]
+      properties:
+        number: { type: string, minLength: 1, maxLength: 20, title: Number }
+        customer: { type: string, minLength: 1, maxLength: 120, title: Customer }
+        status: { $ref: '#/components/schemas/InvoiceStatus' }
+        issuedOn: { type: [string, "null"], format: date, title: Issued on }
+        lines:
+          type: array
+          minItems: 1
+          title: Lines
+          items: { $ref: '#/components/schemas/InvoiceLineInput' }
+    InvoiceUpdate:
+      type: object
+      additionalProperties: false
+      required: [number, customer, status, lines, version]
+      properties:
+        number: { type: string, minLength: 1, maxLength: 20, title: Number }
+        customer: { type: string, minLength: 1, maxLength: 120, title: Customer }
+        status: { $ref: '#/components/schemas/InvoiceStatus' }
+        issuedOn: { type: [string, "null"], format: date, title: Issued on }
+        lines:
+          type: array
+          minItems: 1
+          title: Lines
+          items: { $ref: '#/components/schemas/InvoiceLineInput' }
+        version: { type: integer }
+    CustomerTier:
+      type: string
+      enum: [standard, silver, gold]
+    Customer:
+      type: object
+      required: [id, name, email, tier, active, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, title: Name }
+        email: { type: string, format: email, title: Email }
+        city: { type: [string, "null"], title: City }
+        tier: { $ref: '#/components/schemas/CustomerTier' }
+        active: { type: boolean, title: Active }
+        creditLimit: { type: integer, format: int64, title: Credit limit, x-money: { unit: minor, currency: USD } }
+        version: { type: integer, readOnly: true }
+    CustomerUpdate:
+      type: object
+      additionalProperties: false
+      required: [name, email, tier, active, version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, title: Name }
+        email: { type: string, format: email, maxLength: 254, title: Email }
+        city: { type: [string, "null"], maxLength: 80, title: City }
+        tier: { $ref: '#/components/schemas/CustomerTier' }
+        active: { type: boolean, title: Active }
+        creditLimit: { type: integer, format: int64, minimum: 0, title: Credit limit, x-money: { unit: minor, currency: USD } }
+        version: { type: integer }
+    CustomerPatch:
+      type: object
+      additionalProperties: false
+      description: Only the fields that are sent are changed. The version says which copy of the record the change was made to.
+      required: [version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, title: Name }
+        email: { type: string, format: email, maxLength: 254, title: Email }
+        city: { type: [string, "null"], maxLength: 80, title: City }
+        tier: { $ref: '#/components/schemas/CustomerTier' }
+        active: { type: boolean, title: Active }
+        creditLimit: { type: integer, format: int64, minimum: 0, title: Credit limit, x-money: { unit: minor, currency: USD } }
+        version: { type: integer }
+    CustomerPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Customer' }
+        total: { type: integer }
+    InvoicePage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Invoice' }
+        total: { type: integer }

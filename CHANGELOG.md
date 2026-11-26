@@ -1,0 +1,110 @@
+# Changelog
+
+Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
+
+## 0.8.0
+
+A skill for AI assistants.
+
+- The package ships a skill (`skill/SKILL.md` and five reference files) that teaches an AI coding assistant how to work with ftg in a project: generate instead of hand-writing, never edit `*.gen.ts`, use flags and `--json`, run `ftg validate` after every change, where files go, how to wire the provider, and how forms, tables and permissions are changed.
+- `ftg init` installs it into `.claude/skills/ftg/` with the rest of the wiring (`--no-skill` to skip).
+- New command `ftg skill`: installs or updates the skill in an existing project. A file that is still as ftg wrote it is updated quietly; one edited by hand is a conflict (`--on-conflict keep|replace|new`). `--agents` adds a short pointer to the skill in `AGENTS.md`, inside a marked block, for assistants that read that file. `--dir` changes the folder.
+- Tests keep the skill true: every table feature, widget, cell and layout must be named in it, and every command and flag it mentions must exist in the CLI.
+
+## 0.7.0
+
+Saving only what changed.
+
+- A form generated from a `PATCH` endpoint sends only the fields the user changed. A field that is not sent means "leave it as it is", so nothing the user did not touch (or may not change) can be overwritten. Typing the old value back is not a change; a field the user emptied is sent as empty.
+- Fields that exist only to be sent back, such as the `version` a record was read with, always go along (`alwaysSend` on the endpoint, filled in by the generator).
+- When nothing was changed, no request is made and the form says "Nothing was changed."
+- Rows edited in a table (`row-edit`, `batch-edit`) follow the same rule, and are now saved through the entity's `PATCH` endpoint when the API has one, `PUT` otherwise. A row saved without a change makes no request.
+- New on an endpoint description: `partial` (set for PATCH; can be set by hand in the api file for a PUT that accepts part of a record, or switched off), `alwaysSend`, and `ignoresUnauthorizedFields`.
+- `ftg validate` warns (`ACCESS_FULL_UPDATE`) when an endpoint that takes the whole record is used on an entity with limited fields, unless the api file says the API keeps the stored value of a missing field (`ignoresUnauthorizedFields: true`). A limited required field is no longer flagged for requests that send only what changed.
+- Generated tests of a PATCH form change one field and expect exactly that field in the request, and check that an unchanged form sends nothing.
+- Forms and tables of `POST` and `PUT` endpoints send what they always did.
+
+## 0.6.0
+
+Tables, stage 4: a pivot view and editing many rows at once. Both are table features, off until chosen.
+
+- `pivot`: a "Pivot" button swaps the rows for a summary. One groupable column goes down the side, another across the top, and each cell holds a column's total (its `aggregate`) or a count of rows, with totals for every row and column. The user picks all three; the choice is kept in the URL (`pivot=region~channel~amount`). Search and filters still apply. Offered only where the whole list is loaded, and only when two columns are `groupable`.
+- `batch-edit`: an "Edit rows" button turns every row into inputs. Changed cells are marked and counted, changes are kept while paging, sorting and filtering, and "Save changes" checks every changed row against the Model, shows old and new values for review, then saves the rows one after another through the entity's update endpoint. Rows that fail keep what was typed, with the reason on the cell or the row; the rest are saved. A row's changes can be undone on their own.
+- `row-edit` and `batch-edit` use the same `edit` block of the table and cannot be on together.
+- A yes/no column now lists "Yes" before "No" when it is grouped or pivoted by.
+- `ftg validate`: pivot options that name columns the table does not have, a pivot with fewer than two groupable columns, batch editing without the endpoint description.
+- Generated tests cover both: a batch edit goes through the review step before anything is sent, and a pivot is opened and closed.
+
+## 0.5.0
+
+Stage 3: lines inside forms, and editing a table row in place. Existing forms and tables are unchanged.
+
+- New widget `line-items`: a grid for a field that is a list of objects (invoice lines, order items). One row per line, one column per field of a line with the widget it would get in a form, add and remove, a totals row, and computed columns (`compute: { kind: "product", of: ["quantity", "unitPrice"] }`). `ftg generate form` picks it for such fields, and adds a line total and a grand total when a line has a quantity and a unit price.
+- Lines go through the same steps as the form: the new `items` transform runs a list of steps on every line (cents on the wire, dollars in the input; empty to null), and validation comes from the Model. An error is shown on the cell it belongs to, for client checks and for server errors such as `lines.2.quantity`.
+- New table feature `row-edit`: a pencil on each row turns its cells into inputs. The whole row is checked against the Model and saved through the entity's `PUT` (or `PATCH`) endpoint; Enter saves, Escape cancels; server validation errors land on their cells and a conflict (409) keeps what was typed. The saved row is shown at once and the list is loaded again. Field permissions, a row's own `capabilities.update` and the endpoint's permission are honoured.
+- `ftg generate table --features …+row-edit` describes the update endpoint in the table's api file and writes an `edit` block into the table. `QueryDef.update` is new. The feature is offered only where the API can save one row.
+- Custom row actions (`kind: "custom"`): `confirm` now asks before running, the list is loaded again when the handler is done, and a handler that throws is reported above the table.
+- `ftg validate`: columns of a list that are not fields of a line, a computed column worked out from unknown fields, an edit block that is missing or names fields the endpoint does not have.
+- Generated tests: forms with lines add a line and fill its cells (`fillForm` accepts a list of lines); tables with `row-edit` edit a row and check the request. The sample backend saves rows.
+- An input left empty in a required number field now says "Required" instead of "Invalid value".
+- Widget props gained `errors` and `registry` (both optional), for widgets that draw other widgets.
+- New example spec: `examples/sales-api.yaml` (invoices with lines).
+
+## 0.4.0
+
+Tables, stage 2: totals, grouping, tree rows and row details. All four are table features like the others: off by default, chosen per table, and existing tables are unchanged.
+
+- `totals`: a row at the bottom with each column's `aggregate` (`sum`, `avg`, `min`, `max`, `count`). It covers every matching row when the browser has the whole list, and says "Total of this page" or "Total of loaded rows" when it does not. Money in several currencies gets one total per currency.
+- `grouping`: a "Group by" menu (and an item in each groupable column's menu) for lists the API returns whole. Groups open and close, show their row count and totals, and can be selected as one. The group is part of the URL. While grouped, every group is on screen: pages are not used, and a list of more than 500 rows starts with its groups closed.
+- `tree`: rows nested under their parents, read from a list of children in each row or from a field naming the parent. One level is open at the start; "Expand all" opens the rest. Searching keeps a match's parents, sorting orders each level, pages count top-level rows, and selecting a parent selects what is under it.
+- `row-expand`: a plus sign opens a panel under the row with the hidden columns in full, the columns the table lists, or a component registered in `<FtgProvider rowDetails>`.
+- A table draws only the rows in view as soon as it has more than 200 lines to draw, with or without `virtual-scroll`, so opening a group of thousands of rows stays fast.
+- All four work under `virtual-scroll`: 10,000 grouped rows with details open still draw only what is in view.
+- New on a column: `aggregate` and `groupable`. `ftg generate table` sets them (sums for amounts and quantities, groupable for choices, yes/no and references) when totals or grouping is chosen, and writes where a tree's children are.
+- `ftg validate` checks the new options: a tree without a source, a group or details column that does not exist, grouping on a paged endpoint, a sum of something that is not a number.
+- Generated tests cover the new features. `ftg preview` and the sample backend nest sample rows for tables with tree rows.
+- A feature's `available` now also receives the row schema (`context.model`), and a conflict can say why (`conflictReason`).
+- Fixed: a table on an endpoint that returns the whole list, without `pagination` or `virtual-scroll`, showed only its first page of rows with no way to reach the rest. It now shows every row.
+- New example spec: `examples/ledger-api.yaml` (a chart of accounts as a tree, departments that name their parent).
+
+## 0.3.0
+
+Permissions.
+
+- Access rules per entity (`defineAccess`, one `<entity>.access.ts` beside the model): who can see the entity, use each endpoint, see and change each field, and use each row action or table tool. A requirement is one key, all of several or any of several.
+- Forms: a field the user may not see is hidden, one they may not change is read-only, and neither is validated or sent. A record can lock itself (`capabilities.update: false`).
+- Tables: columns and their filters are removed, single cells are blanked per row for record-scoped fields (in exports too), row actions and table tools are taken away, bulk actions skip rows that do not allow them.
+- Permissions come from the app at runtime through an adapter on `<FtgProvider permissions>`: `createPermissionStore()` for keys fetched per user (screens follow `set`, `setStatus`, `reset`), `createStaticPermissions()` for tests. Deny by default: rules without an adapter, or with permissions still loading, show nothing protected.
+- CLI: `ftg access set` (flags, or questions in a terminal), `ftg access remove`, `ftg access list`, `ftg access sync`. Writes the access file and the index `access.gen.ts`; forms and tables need no edits.
+- `ftg validate` checks access files: rules that match no field or endpoint, malformed requirements, rules the app does not load, keys outside `registry.permissionKeys`, limited fields that an endpoint requires.
+- Projects without access files are unaffected. `ftg validate --json` gained `checked.access`.
+- Table headers: a column's options button always sits at that column's trailing edge (number columns used to put it at the leading edge, beside the previous column's button), and the edge of a resizable column is drawn all the time, not only under the pointer.
+
+## 0.2.0
+
+Tables, stage 1.
+
+- Table engine (`ftg/table`): `FtgTable` on TanStack Table v9, TanStack Query and nuqs. Server and in-browser paging, sorting, search and filters; view state in the URL; row actions with delete confirmation; bulk actions.
+- Table features, chosen per table and pluggable like widgets: `search`, `column-search`, `filters`, `view`, `refresh`, `export`, `bulk-actions`, `pagination`, `row-count`, `column-resize`, `column-reorder`, `column-pin`, `row-selection`, `virtual-scroll`. `npm run table-feature:new` scaffolds a new one.
+- The user's column layout (widths, order, hidden, pinned, density) is remembered per table.
+- Virtual scrolling for 10,000+ rows, with page-by-page loading on paged APIs.
+- Cells: `text`, `number`, `money`, `date`, `datetime`, `badge`, `boolean`, `email`, `link`.
+- CLI: `ftg generate table`, tables in `ftg create` with a feature picker and a terminal sketch, table checks in `ftg validate`.
+- Generated tests and the live preview cover tables too (`ftg preview <table feature>`, and "Open live preview" at the wizard's features step).
+- UI contract: optional table primitives (Table, Checkbox, DropdownMenu, Badge, Skeleton, Dialog). Form-only projects are unaffected.
+- `ftg/testing`: `createSampleApi` and `sampleRows`, a stand-in backend that follows a table's api definition.
+
+## 0.1.0
+
+First version.
+
+- Core: `defineModel`, `defineForm`, `extendModel`, `defineConfig`, read/write shapes, built-in transforms (`copy`, `nestedId`, `emptyToNull`, `moneyUnits`, `normalizeDigits`, `normalizeText`, `datetimeUtc`), Model → Zod validation, the UI contract. Schema format 1.
+- Form engine (`ftg/form`): `FtgProvider`, `FtgForm`; grid, tabs and wizard layouts; rules (`visibleWhen`, `disabledWhen`, `requiredWhen`); create and edit modes; server validation errors mapped onto fields; English and Persian engine messages.
+- Widgets: `text`, `email`, `password`, `phone`, `textarea`, `number`, `money`, `select`, `radio`, `switch`, `date`, `datetime`, `hidden`.
+- CLI: `ftg init`, `ftg create`, `ftg generate form`, `ftg validate`.
+- Model and API are separate: the entity model is one object with the schema only; each feature has its own api definition (`defineOperation`, `extendOperation`) with the endpoint, request shape and transforms.
+- Live preview: `ftg preview <feature>` and a live option in `ftg create`, served by the project's own Vite with its components and stylesheet.
+- Fixed: a parent re-rendering with new prop objects no longer resets a form or reloads its option lists.
+- Generated tests: one test file per form (Vitest or Jest, Testing Library, MSW) and the `ftg/testing` helpers. `--no-tests` skips them.
+- `select` and `radio` report a number for numeric fields (integer IDs).
+- Layout: each form is generated into its own feature folder and each model into its entity folder (`paths.feature`, `paths.entity`); the `ftg` folder holds only UI kit, API conventions and registry.

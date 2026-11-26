@@ -1,0 +1,16 @@
+{
+  "text": "0.1.0",
+  "email": "0.1.0",
+  "password": "0.1.0",
+  "phone": "0.1.0",
+  "textarea": "0.1.0",
+  "number": "0.1.0",
+  "money": "0.1.0",
+  "select": "0.1.0",
+  "radio": "0.1.0",
+  "switch": "0.1.0",
+  "date": "0.1.0",
+  "datetime": "0.1.0",
+  "hidden": "0.1.0",
+  "line-items": "0.5.0"
+}

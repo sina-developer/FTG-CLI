@@ -1,0 +1,113 @@
+# ftg commands
+
+Run with `npx ftg …` (or the project's package runner). Every command accepts `--json` and `--cwd <dir>`. With `--json` the command prints one JSON document and never asks a question. Without a terminal it never asks either: a missing flag is an error with exit code 2.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | `ftg validate` found errors (also after a generation: see `validate` in the result) |
+| 2 | Wrong usage or configuration: a missing flag, an unknown operation, a feature the endpoint cannot support |
+
+An error result looks like `{ "ok": false, "errors": [{ "code", "message", "fix" }] }`. Read `fix` first.
+
+## ftg init
+
+Sets up a project once: checks shadcn/ui, writes `ftg.config.ts`, `src/ftg/ftg.ui.ts`, the registry and conventions files, and installs this skill.
+
+```bash
+ftg init --json [--root src/ftg] [--features src/features] [--entities src/entities] [--api core] [--locales en,fa] [--install-shadcn] [--no-skill] [--dry-run]
+```
+
+`nextSteps` in the result lists what is still to do by hand (dependencies, the CSS import, the provider).
+
+## ftg generate form
+
+```bash
+ftg generate form --from openapi/api.yaml --operation createUser,updateUser --json
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--from` | Spec file (`.json`, `.yaml`) or URL. Required |
+| `--operation` | operationId(s) of `POST`, `PUT` or `PATCH` endpoints, comma-separated. Required |
+| `--layout` | `single`, `two-column` (default), `sections`, `tabs`, `wizard`. One for all, or per operation: `createUser=tabs,updateUser=single` |
+| `--feature` | Feature folder per operation: `createUser=new-user`. Default: the operationId in kebab-case |
+| `--api` | Named API from `ftg.config.ts`. Default: `defaultApi` |
+| `--no-tests` | Do not write `*.test.tsx` files |
+| `--on-conflict` | `keep`, `replace` or `new` for files edited by hand |
+| `--dry-run` | List what would be written |
+
+## ftg generate table
+
+```bash
+ftg generate table --from openapi/api.yaml --operation listUsers --features filters+pagination+view --json
+```
+
+Same flags as forms, minus `--layout`, plus:
+
+| Flag | Meaning |
+| --- | --- |
+| `--operation` | operationId(s) of `GET` list endpoints |
+| `--features` | Table features joined with `+`. One list for all, or per operation: `listUsers=search+pagination`. Default: what the endpoint supports |
+
+Feature names: `search`, `filters`, `column-search`, `view`, `refresh`, `export`, `column-resize`, `column-reorder`, `column-pin`, `row-selection`, `bulk-actions`, `virtual-scroll`, `grouping`, `tree`, `pivot`, `row-expand`, `row-edit`, `batch-edit`, `pagination`, `row-count`, `totals`. What each needs is in [tables.md](tables.md). A feature the endpoint cannot support fails with `TABLE_FEATURE_UNAVAILABLE` and the reason; two that cannot be combined fail with `TABLE_FEATURE_CONFLICT`.
+
+Generating again without `--features` keeps the features chosen before.
+
+## Result of a generation
+
+```json
+{
+  "ok": true,
+  "command": "generate form",
+  "files": [{ "path": "src/features/create-user/model/create-user.form.ts", "action": "create" }],
+  "forms": [{ "entity": "user", "feature": "create-user", "operation": "createUser", "file": "…", "component": "…", "exportName": "createUserForm" }],
+  "tables": [],
+  "warnings": [{ "code": "UNPAIRED_FIELD", "message": "…", "fix": "…" }],
+  "validate": { "ok": true, "errors": [], "warnings": [] }
+}
+```
+
+`action` is one of `create`, `overwrite`, `unchanged`, `exists` (a create-once file that is already there), `keep`, `replace`, `new`. Nothing is written unless every file can be: a conflict without `--on-conflict` stops the run with exit code 2 and lists the files.
+
+## ftg validate
+
+```bash
+ftg validate --json
+```
+
+Checks every model, API description, form, table and access file: unknown fields, widgets, cells and features, options that point at nothing, schemas that are not plain data, message keys missing from the catalog. `errors` fail the run (exit 1); `warnings` do not. `checked` counts what was looked at.
+
+## ftg access
+
+```bash
+ftg access set user --view user.view --json
+ftg access set user --field salary,bonus --view "{entity}.{field}.view" --edit "{entity}.{field}.edit" --json
+ftg access set user --operation updateUser --require user.update --json
+ftg access set user --action delete --require "user.delete|admin.all" --record-action delete --json
+ftg access remove user --field bonus --json        # or --view, --operation, --action, --all
+ftg access list [user] --json                      # rules, what can be named, every key in use
+ftg access sync --json                             # rebuild the index after moving access files by hand
+```
+
+A requirement is one key, all of several (`a+b`) or any of several (`a|b`). `{entity}`, `{field}`, `{operation}` and `{action}` are filled in. `ftg access set` with no rule flags is a wizard and needs a terminal: always pass flags.
+
+## ftg preview
+
+```bash
+ftg preview create-user --no-open --json
+```
+
+Serves one generated form or table with the project's components against a stand-in backend and prints `{ "url": … }`. It runs until stopped, so start it in the background and stop it when done.
+
+## ftg skill
+
+```bash
+ftg skill [--dir .claude/skills] [--agents] [--on-conflict keep|replace|new] [--dry-run] --json
+```
+
+Installs or updates this skill in the project (`.claude/skills/ftg/`). `--agents` also adds a short pointer to it in `AGENTS.md`. Run it after upgrading ftg.
+
+## ftg create
+
+A guided wizard for people. It needs a terminal, so do not run it; it prints the equivalent `ftg generate …` command at the end, which is what you use.

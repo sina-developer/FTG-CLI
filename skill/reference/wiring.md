@@ -1,0 +1,124 @@
+# Wiring ftg into an app
+
+## Once per app
+
+```tsx
+"use client";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { NuqsAdapter } from "nuqs/adapters/next/app";        // or react-router, react; match the app's router
+import { FtgProvider } from "ftg/form";
+import { ui } from "@/ftg/ftg.ui";
+import { dataSources, widgets } from "@/ftg/registry";
+
+const queryClient = new QueryClient();
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  return (
+    <QueryClientProvider client={queryClient}>
+      <NuqsAdapter>
+        <FtgProvider ui={ui} apis={{ core }} dataSources={dataSources} widgets={widgets} navigate={(href) => router.push(href)}>
+          {children}
+        </FtgProvider>
+      </NuqsAdapter>
+    </QueryClientProvider>
+  );
+}
+```
+
+- Forms need only `FtgProvider`. Tables also need `QueryClientProvider` and, unless every table is rendered with `urlState={false}`, a nuqs adapter.
+- If the app already has a `QueryClientProvider` or a nuqs adapter, reuse it. Do not add a second one.
+- `ftg/form` and `ftg/table` are client modules. In Next.js App Router the file that renders them is a Client Component or is rendered inside one.
+
+## The API client
+
+One entry of `apis` per named API in `ftg.config.ts`. The name must match `operation.api` / `query.api` in the schemas (default `core`).
+
+```ts
+import type { ApiClient } from "ftg/form";
+import conventions from "@/ftg/apis/core/conventions";
+
+export const core: ApiClient = {
+  conventions,
+  request: async ({ method, path, body }) => {
+    const response = await http(path, { method, body });        // the project's own fetch wrapper: base URL, auth, headers
+    return { status: response.status, data: await response.json().catch(() => null) };
+  },
+};
+```
+
+- Return the status and the parsed body for every response, including 4xx. Do not throw on a validation error: the engine reads the status and puts the messages on the fields.
+- `conventions` tells the engine where field errors are in an error body (`errorsPath`, `fieldKey`, `messageKey`). Edit `src/ftg/apis/<api>/conventions.ts` when the backend's shape differs; do not reshape errors in `request`.
+
+## Provider props
+
+| Prop | What it is | Named from a schema as |
+| --- | --- | --- |
+| `ui` | The UI kit, from `src/ftg/ftg.ui.ts` | — |
+| `apis` | API clients by name | `operation.api`, `query.api` |
+| `dataSources` | Option loaders for selects | `dataSource: "country.options"` on a field |
+| `widgets` | Project inputs | `widget: "my-widget"` |
+| `cells` | Project table cells | `cell: "my-cell"` |
+| `tableFeatures` | Project toolbar items and footers | `{ name: "my-feature" }` in `features` |
+| `actions` | Handlers of custom row actions | `{ id: "approve", kind: "custom" }` in `rowActions` |
+| `rowDetails` | Components drawn under an opened row | `options: { slot: "user.history" }` on `row-expand` |
+| `transforms` | Project value transforms | `{ kind: "my-transform" }` in `toForm` / `toWrite` |
+| `access`, `permissions` | Access rules and the user's keys | see [permissions.md](permissions.md) |
+| `navigate` | The router's push, for row actions that open a page | — |
+| `locale`, `messages`, `useTranslate` | Translations | message keys |
+
+A project name never replaces a built-in one. Whatever a schema names must also be listed under `registry` in `ftg.config.ts` (`widgets`, `dataSources`, `transforms`, `cells`, `tableFeatures`, `actions`), or `ftg validate` reports it as unknown or unregistered.
+
+## Data sources
+
+A field that points at another record (`countryId`) is generated as a select with `dataSource: "country.options"`. Register a loader under that name:
+
+```ts
+// src/ftg/registry/index.ts
+export const dataSources: Record<string, DataSource> = {
+  "country.options": async () => (await api.listCountries()).map((country) => ({ value: country.id, label: country.name })),
+};
+```
+
+Then add `"country.options"` to `registry.dataSources` in `ftg.config.ts`. A loader returns `{ value: string, label: string }[]` and receives `{ field, values }`, so it can depend on other fields of the form (`dependsOn` on the field view reloads it).
+
+## Row actions
+
+```ts
+// in the table file
+rowActions: [{ id: "approve", label: { key: "invoice.action.approve", default: "Approve" }, kind: "custom", bulk: true, confirm: { title: { key: "…", default: "Approve this invoice?" } } }],
+```
+
+```tsx
+<FtgProvider actions={{ approve: async (rows) => { await api.approve(rows.map((row) => row.id)); } }} …>
+```
+
+The handler gets the rows the action applies to. The list is loaded again when it resolves; if it throws, the table says the action failed. Add `"approve"` to `registry.actions`.
+
+## Translations
+
+Every label is a message `{ key, default }`. Lookup order: the project's translator (`useTranslate`) → `messages` → ftg's built-in text → the schema's `default`. Generated keys are added to `src/messages/<defaultLocale>.json`; existing texts are never changed. To hook an i18n library:
+
+```tsx
+<FtgProvider locale={locale} useTranslate={() => { const t = useTranslations(); return (key, params) => (t.has(key) ? t(key, params) : undefined); }} …>
+```
+
+Return `undefined` for a key the library does not have, so the engine can fall back.
+
+## Styles
+
+```css
+@import "tailwindcss";
+@import "ftg/styles.css";
+```
+
+Tailwind v4. The second line lets Tailwind see the classes the engines use. Without it forms and tables render unstyled.
+
+## Dependencies
+
+`react-hook-form` for forms; `@tanstack/react-table`, `@tanstack/react-query` and `nuqs` for tables. `ftg generate table` warns with the exact install command when they are missing (`TABLE_DEPS_MISSING`).
+
+## Tests
+
+Generated tests use `ftg/testing`: `testUi` (a kit of native elements), `createTestApi(baseUrl, conventions)`, `fillForm`, `submitForm`, `getField`, `fieldError`, `invalidFields`, `flatLayout`, and `createSampleApi(tables)` (a stand-in backend). Extend the generated file rather than writing a new harness.

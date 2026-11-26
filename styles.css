@@ -1,0 +1,4 @@
+/* Lets Tailwind v4 see the classes the form engine uses. Import after your UI kit styles:
+   @import "tailwindcss";
+   @import "ftg/styles.css"; */
+@source "./dist";

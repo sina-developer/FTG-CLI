@@ -1,0 +1,151 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Controller, useFormContext, useWatch } from "react-hook-form";
+import type { FieldDef, FieldView, Rule } from "../core/types";
+import { decodeMessage } from "../core/zod";
+import { widgetMetaByName } from "../widgets/metas";
+import type { Option } from "../widgets/types";
+import { useFtg } from "./context";
+import { fieldState, ruleDependencies } from "./rules";
+
+const spanClass: Record<number, string> = {
+  1: "",
+  2: "md:col-span-2",
+  3: "md:col-span-3",
+  4: "md:col-span-4",
+};
+
+function useOptions(view: FieldView, field: FieldDef): { options: Option[]; loading: boolean } {
+  const { dataSources, t } = useFtg();
+  const { control, getValues } = useFormContext();
+  // Subscribes only to the fields this data source depends on.
+  const dependencies = useWatch({ control, name: view.dependsOn ?? [] });
+  const dependencyKey = JSON.stringify(dependencies);
+  // Read through a ref: a provider re-rendering with a new object must not reload the options.
+  const sources = useRef(dataSources);
+  sources.current = dataSources;
+  const [loaded, setLoaded] = useState<{ options: Option[]; loading: boolean }>({
+    options: [],
+    loading: Boolean(view.dataSource),
+  });
+
+  useEffect(() => {
+    if (!view.dataSource) return;
+    const source = sources.current[view.dataSource];
+    if (!source) {
+      console.error(
+        `ftg: data source "${view.dataSource}" (field "${view.name}") is not registered. Pass it to <FtgProvider dataSources={{ "${view.dataSource}": loader }}>.`,
+      );
+      setLoaded({ options: [], loading: false });
+      return;
+    }
+    let cancelled = false;
+    setLoaded((previous) => ({ options: previous.options, loading: true }));
+    Promise.resolve(source({ field: view.name, values: getValues() }))
+      .then((options) => !cancelled && setLoaded({ options, loading: false }))
+      .catch(() => !cancelled && setLoaded({ options: [], loading: false }));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.dataSource, dependencyKey]);
+
+  if (view.dataSource) return loaded;
+  if (view.choices) {
+    return { options: view.choices.map((choice) => ({ value: choice.value, label: t(choice.label) })), loading: false };
+  }
+  return { options: (field.values ?? []).map((value) => ({ value, label: value })), loading: false };
+}
+
+export type FtgFieldProps = {
+  view: FieldView;
+  field: FieldDef;
+  rules?: Rule[];
+  /** Prefix that makes element IDs unique per form instance. */
+  idPrefix: string;
+  /** The user may see this field but not change it. */
+  locked?: boolean;
+};
+
+/** One field: label, widget, help text and error, wired to form state. */
+export function FtgField({ view, field, rules, idPrefix, locked }: FtgFieldProps) {
+  const { ui, t, widgets, dataSources, locale } = useFtg();
+  const { control, getValues } = useFormContext();
+  const { options, loading } = useOptions(view, field);
+  const registry = useMemo(() => ({ widgets, dataSources }), [widgets, dataSources]);
+
+  // Re-render for rule changes only when a field the rules read changes.
+  const dependencies = ruleDependencies(rules?.filter((rule) => rule.field === view.name));
+  useWatch({ control, name: dependencies });
+  const state = fieldState(rules, view.name, getValues());
+
+  const meta = widgetMetaByName[view.widget];
+  let Widget = widgets[view.widget];
+  if (!Widget) {
+    // A schema written for a newer package, or a project widget that was not registered.
+    console.error(
+      `ftg: unknown widget "${view.widget}" (field "${view.name}"). Falling back to "text". Register it in <FtgProvider widgets> or upgrade ftg.`,
+    );
+    Widget = widgets.text;
+  }
+  if (!state.visible || meta?.hidden || !Widget) return null;
+
+  const id = `${idPrefix}-${view.name}`;
+  const required = state.required ?? field.required;
+  const ResolvedWidget = Widget;
+
+  return (
+    <Controller
+      control={control}
+      name={view.name}
+      render={({ field: input, fieldState: status }) => {
+        // A list of lines keeps an error of its own (too few lines) apart from the errors of its cells.
+        const inside = status.error as unknown as { root?: { message?: string } } | undefined;
+        const error = status.error?.message ?? inside?.root?.message;
+        const decoded = error ? decodeMessage(error) : undefined;
+        const errorId = error ? `${id}-error` : undefined;
+        const helpId = view.help ? `${id}-help` : undefined;
+        return (
+          <div className={`flex flex-col gap-2 ${spanClass[view.span ?? 1] ?? ""}`} data-ftg-field={view.name}>
+            <ui.Label htmlFor={id}>
+              {t(view.label)}
+              {required ? (
+                <span aria-hidden="true" className="text-destructive">
+                  {" *"}
+                </span>
+              ) : null}
+            </ui.Label>
+            <ResolvedWidget
+              id={id}
+              name={view.name}
+              field={field}
+              view={view}
+              value={input.value}
+              onChange={input.onChange}
+              onBlur={input.onBlur}
+              disabled={state.disabled || locked === true}
+              invalid={Boolean(status.error)}
+              describedBy={[errorId, helpId].filter(Boolean).join(" ") || undefined}
+              options={options}
+              optionsLoading={loading}
+              ui={ui}
+              t={t}
+              locale={locale}
+              errors={status.error}
+              registry={registry}
+            />
+            {view.help ? (
+              <p id={helpId} className="text-sm text-muted-foreground">
+                {t(view.help)}
+              </p>
+            ) : null}
+            {decoded ? (
+              <p id={errorId} role="alert" className="text-sm text-destructive">
+                {t(decoded.key, decoded.params)}
+              </p>
+            ) : null}
+          </div>
+        );
+      }}
+    />
+  );
+}

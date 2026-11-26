@@ -1,0 +1,154 @@
+openapi: 3.1.0
+info:
+  title: Core API
+  version: 1.4.0
+  description: Users, countries and related resources.
+servers:
+  - url: https://api.example.com
+tags:
+  - { name: User, description: Application users }
+paths:
+  /users:
+    get:
+      operationId: listUsers
+      tags: [User]
+      summary: List users
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [name, -name, createdAt, -createdAt] }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/UserStatus' } }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/UserPage' } } }
+    post:
+      operationId: createUser
+      tags: [User]
+      summary: Create a user
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UserCreate' } } }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: '#/components/schemas/User' } } }
+        "422":
+          description: Validation failed
+          content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } }
+  /users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getUser
+      tags: [User]
+      summary: Get a user
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/User' } } }
+        "404": { description: Not found }
+    put:
+      operationId: updateUser
+      tags: [User]
+      summary: Update a user
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UserUpdate' } } }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/User' } } }
+        "409": { description: Stale version }
+        "422":
+          description: Validation failed
+          content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } }
+    delete:
+      operationId: deleteUser
+      tags: [User]
+      summary: Delete a user
+      responses:
+        "204": { description: Deleted }
+
+components:
+  schemas:
+    UserStatus:
+      type: string
+      enum: [active, suspended, archived]
+      x-enum-labels: { active: Active, suspended: Suspended, archived: Archived }
+
+    CountryRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
+    User:
+      type: object
+      required: [id, firstName, lastName, email, status, country, createdAt, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        firstName: { type: string, title: First name, example: Sara }
+        lastName: { type: string, title: Last name, example: Ahmadi }
+        email: { type: string, format: email, title: Email }
+        phone: { type: [string, "null"], title: Phone }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        birthDate: { type: [string, "null"], format: date, title: Birth date }
+        country: { $ref: '#/components/schemas/CountryRef' }
+        salary: { type: integer, format: int64, title: Salary, x-money: { unit: minor, currency: IRR } }
+        createdAt: { type: string, format: date-time, readOnly: true }
+        version: { type: integer, readOnly: true }
+
+    UserCreate:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, email, status, countryId]
+      properties:
+        firstName: { type: string, title: First name, minLength: 1, maxLength: 100 }
+        lastName: { type: string, title: Last name, minLength: 1, maxLength: 100 }
+        email: { type: string, format: email, title: Email, maxLength: 254 }
+        phone: { type: [string, "null"], title: Phone, pattern: "^\\+?[0-9]{7,15}$" }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        birthDate: { type: [string, "null"], format: date, title: Birth date }
+        countryId: { type: string, format: uuid, title: Country }
+        salary: { type: integer, format: int64, minimum: 0, title: Salary, x-money: { unit: minor, currency: IRR } }
+
+    UserUpdate:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, email, status, countryId, version]
+      properties:
+        firstName: { type: string, title: First name, minLength: 1, maxLength: 100 }
+        lastName: { type: string, title: Last name, minLength: 1, maxLength: 100 }
+        email: { type: string, format: email, title: Email, maxLength: 254 }
+        phone: { type: [string, "null"], title: Phone, pattern: "^\\+?[0-9]{7,15}$" }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        birthDate: { type: [string, "null"], format: date, title: Birth date }
+        countryId: { type: string, format: uuid, title: Country }
+        salary: { type: integer, format: int64, minimum: 0, title: Salary, x-money: { unit: minor, currency: IRR } }
+        version: { type: integer }
+
+    UserPage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/User' } }
+        total: { type: integer }
+
+    ValidationError:
+      type: object
+      required: [message, errors]
+      properties:
+        message: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }

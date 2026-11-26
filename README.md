@@ -1,0 +1,507 @@
+# ftg
+
+Schema-driven forms and tables for React, generated from your OpenAPI file.
+
+One package with these parts:
+
+| Import | What it is |
+| --- | --- |
+| `ftg` (bin) | The CLI: `init`, `create`, `generate form`, `generate table`, `validate`, `preview`, `access` |
+| `ftg` | Core, safe in Server Components: `defineModel`, `defineForm`, transforms, validation, the UI contract type |
+| `ftg/form` | The form engine (client): `<FtgProvider>`, `<FtgForm>`, and the permission store (`createPermissionStore`) |
+| `ftg/table` | The table engine (client): `<FtgTable>`. Needs `@tanstack/react-table`, `@tanstack/react-query` and `nuqs` |
+| `ftg/testing` | Test helpers and a native-element UI kit, used by the generated tests |
+
+The design it implements is in `front-end-boilerplate-docs/forms-tables/forms-tables-system.md`; the rules a backend spec must follow are in `openapi-backend-rules.md` in the same folder.
+
+## Quick start
+
+```bash
+ftg init        # once per project: shadcn/ui check, ftg.config.ts, wiring folder
+ftg create      # guided: pick the spec, endpoints, then a feature and a layout per form
+ftg validate    # the gate for anything a person, a generator or an AI wrote
+ftg preview     # open a generated form in the browser with your components and theme
+ftg skill       # teach your AI assistant how to work with ftg in this project
+```
+
+`ftg create` only asks questions. It then runs the same code as the flag-based command and prints it, so CI, scripts and agents can repeat the run without a terminal:
+
+```bash
+ftg generate form --from openapi/core-api.yaml --operation createUser,updateUser --layout two-column
+```
+
+Then wire the app once:
+
+```tsx
+import { FtgProvider } from "ftg/form";
+import { ui } from "@/ftg/ftg.ui";
+import { dataSources, widgets } from "@/ftg/registry";
+import { CreateUserForm } from "@/features/create-user";
+
+// `request` is yours: base URL, auth and headers stay in the project.
+const core = { request: async ({ method, path, body }) => {
+  const response = await fetch(`/api${path}`, { method, body: body ? JSON.stringify(body) : undefined, headers: { "content-type": "application/json" } });
+  return { status: response.status, data: await response.json().catch(() => null) };
+} };
+
+<FtgProvider ui={ui} apis={{ core }} dataSources={dataSources} widgets={widgets}>
+  <CreateUserForm onSuccess={(user) => router.push(`/users/${user.id}`)} />
+</FtgProvider>
+```
+
+Edit forms take `params={{ id }}` and load their record through the paired `GET`, or take the record directly as `initial`.
+
+Tailwind must see the engine's classes. In your global CSS, after the UI kit:
+
+```css
+@import "tailwindcss";
+@import "ftg/styles.css";
+```
+
+## What gets generated
+
+Domain code goes where the domain lives: each form in its own feature, each model in its entity. The `ftg` folder holds only domain-neutral wiring.
+
+```
+ftg.config.ts                         # folders, locales, named APIs, registered names
+src/
+  features/
+    create-user/                      # one feature per form
+      index.ts                        # public exports. Created once
+      model/create-user.form.ts       # View and Behavior. Yours to edit
+      api/create-user.api.gen.ts      # endpoint, request body, transforms. Never edit
+      api/create-user.api.ts          # your overrides on the generated api. Created once
+      ui/create-user-form.tsx         # thin <CreateUserForm>. Created once, yours
+      ui/create-user-form.test.tsx    # generated test. Yours to extend
+    update-user/
+      …
+  entities/
+    user/
+      index.ts                        # public exports. Created once
+      model/user.model.gen.ts         # the User schema, one object, nothing else. Never edit
+      model/user.model.ts             # your overrides on the generated schema. Created once
+      model/user.source.json          # provenance: spec, operations, features, file hashes
+  ftg/
+    ftg.ui.ts                         # the UI kit injection: the only file that imports shadcn
+    apis/core/conventions.ts          # how this backend reports validation errors
+    registry/index.ts                 # your widgets and data sources, referenced by name
+  messages/en.json                    # generated label keys; existing texts are never changed
+```
+
+- **Model and API are separate.** The model is a single object with the entity's fields as the API returns them (`{ format, entity, schema, fields }`): no endpoints, no request bodies. Everything about one endpoint (method, path, request body shape, how form values map to and from it, validation error statuses) is the feature's api definition. A form names both: `model: userModel, operation: createUserApi`.
+- A feature imports its entity (`@/entities/user/model/user.model`, or a relative path when the project has no alias). Entities never import features.
+- The feature name defaults to the operation name in kebab-case (`createUser` → `create-user`). `ftg create` asks and suggests it; `--feature createUser=register-user` sets it for scripts. The choice is remembered in `user.source.json`.
+- One feature holds one form. Putting a second operation into the same feature is refused with the fix.
+- The folders are templates in `ftg.config.ts` (`paths.feature`, `paths.entity`), set by `ftg init --features <dir> --entities <dir>`.
+- `ftg validate` finds schemas by scanning those folders and ignores hand-written files beside them.
+
+| Endpoint | Becomes |
+| --- | --- |
+| `POST` | Create form |
+| `PUT` / `PATCH` | Edit form, prefilled from the matching `GET /{id}` |
+| `GET` list | Table |
+| `DELETE` | Row action on the table, with a confirmation |
+
+## Forms with lines
+
+A field that is a list of objects (invoice lines, order items) is drawn as a grid: one row per line, one column per field of a line.
+
+```bash
+ftg generate form --from openapi/sales-api.yaml --operation createInvoice
+```
+
+Each column gets the widget it would get in a form (text, number, money, switch, select with a data source…), and the form file lists them, so they are yours to edit:
+
+```ts
+{
+  name: "lines",
+  widget: "line-items",
+  label: { key: "invoice.field.lines", default: "Lines" },
+  span: 2,
+  columns: [
+    { name: "description", widget: "text", label: … },
+    { name: "quantity", widget: "number", label: … },
+    { name: "unitPrice", widget: "money", label: … },
+    // Worked out, not typed. Not a field of the API here, so it is only shown.
+    { name: "lineTotal", widget: "number", label: …, compute: { kind: "product", of: ["quantity", "unitPrice"] }, aggregate: "sum" },
+  ],
+}
+```
+
+- **Add and remove.** "Add line" below the grid, a remove button on each line. `minItems` and `maxItems` from the spec switch the buttons off at the limits and are validated.
+- **Computed columns.** `compute` is the product or the sum of other columns of the same line. When the column is also a field of the API it is sent with the line; otherwise it is only shown. The generator adds a line total when a line has a quantity and a unit price.
+- **Totals.** A column with `aggregate` (`"sum"`, `"avg"`, `"min"`, `"max"`, `"count"`) gets a total under the lines.
+- **Same rules as the rest of the form.** Each line goes through the endpoint's transforms (amounts are typed in major units and sent in the API's units) and is validated by the Model. An error shows on its own cell, including server errors that name a line (`lines.2.quantity`).
+- **Permissions** apply to the field as a whole: a user who may not change `lines` sees the grid read-only.
+
+## Tables
+
+```bash
+ftg generate table --from openapi/shop-api.yaml --operation listProducts --features search+filters+view+pagination
+```
+
+A table is its own feature, next to the forms, and shares the entity's model:
+
+```
+src/features/list-products/
+  index.ts
+  api/list-products.api.gen.ts      # the list endpoint: paging, sorting, filters, where the rows are. Never edit
+  api/list-products.api.ts          # your overrides. Created once
+  ui/list-products-table.test.tsx   # generated test. Yours to extend
+  model/list-products.table.ts      # columns, filters, row actions and features. Yours to edit
+  ui/list-products-table.tsx        # thin <ListProductsTable>. Created once, yours
+```
+
+**Read from the spec, never guessed.** How the endpoint pages (page/size, offset/limit, or everything at once), which fields it can sort by and the exact value for each direction, its filter and search parameters, where the rows and the total are, and whether there is a `DELETE`. A table never offers a sort or a filter the API does not have; what had to be assumed (for example whether pages start at 0 or 1) is reported with the fix.
+
+**Features are chosen per table.** In `ftg create` you tick them; in scripts you pass `--features`. What the endpoint cannot do is shown with the reason and cannot be picked.
+
+| Where | Features |
+| --- | --- |
+| Toolbar | `search`, `column-search` (a search box with a column picker), `filters`, `view` (show/hide columns, compact rows, reset), `refresh`, `export` (CSV) |
+| Columns | `column-resize`, `column-reorder`, `column-pin` |
+| Rows | `row-selection`, `bulk-actions`, `virtual-scroll`, `grouping`, `tree`, `pivot`, `row-expand`, `row-edit`, `batch-edit` |
+| Footer | `pagination`, `row-count`, `totals` |
+
+Filters and searches are on the toolbar; nothing is put inside header cells. A table either pages or scrolls: `pagination` and `virtual-scroll` cannot be on together.
+
+**Totals, groups, levels and details.** Four more features, all off until you pick them:
+
+| Feature | What it does | Needs |
+| --- | --- | --- |
+| `totals` | A row at the bottom with each column's total | A column with `aggregate` (`"sum"`, `"avg"`, `"min"`, `"max"`, `"count"`) |
+| `grouping` | A "Group by" menu; groups open and close and carry their own count and totals | An endpoint that returns the whole list, and a column with `groupable: true` |
+| `tree` | Rows nested under their parents, with arrows | Rows that hold a list of children, or name their parent |
+| `row-expand` | A plus sign that opens a panel under the row | Nothing |
+
+```bash
+ftg generate table --from openapi/ledger-api.yaml --operation listAccounts --features tree+totals+row-expand+view
+```
+
+The generator fills in the details: amounts and quantities get `aggregate: "sum"`; choices, yes/no fields and references get `groupable: true`; and the tree's source is read from the row schema.
+
+```ts
+columns: [
+  { name: "type", cell: "badge", header: …, groupable: true },
+  { name: "balance", cell: "money", header: …, aggregate: "sum" },
+],
+features: [
+  { name: "grouping", options: { by: "type", collapsed: true } },   // start grouped, groups closed. Both optional
+  { name: "tree", options: { children: "children", expand: 1 } },   // or { parent: "parentId" }; expand: levels open at the start, true for all
+  { name: "row-expand", options: { columns: ["notes"], slot: "account.history", height: 160 } },   // all optional
+  { name: "totals", options: { of: "roots" } },                     // in a tree: "roots" (default), "leaves" or "all"
+],
+```
+
+What to know about each:
+
+- **Totals are honest about what they cover.** With the whole list in the browser the row says "Total" and covers every matching row, whatever the page. On a paged endpoint it says "Total of this page", and under virtual scrolling "Total of loaded rows" until everything has arrived. Amounts in different currencies are never added together: each currency gets its own total.
+- **Grouping needs the whole list.** Groups made from one page would look complete and be wrong, so on a paged endpoint the feature cannot be picked. While a table is grouped every group is on screen and pages are not used. A list of more than 500 rows starts with its groups closed, unless the table sets `collapsed` itself. The group column is kept in the URL.
+- **A tree is read from the data.** `children` names a list of rows inside each row; `parent` names a field holding the parent's ID, which needs an endpoint that returns the whole list. Searching keeps the parents of a match, sorting orders each level among itself, pages count top-level rows, and selecting a parent selects everything under it. A table is either a tree or grouped, not both.
+- **Totals in a tree** add up top-level rows by default, because a parent usually already holds the sum of its children (a chart of accounts does). Use `of: "all"` when each row holds only its own amount.
+- **Row details** show, by default, the columns that are hidden right now, with values in full. List `columns` to fix what is shown, or name a `slot` to draw your own component:
+
+```tsx
+<FtgProvider rowDetails={{ "account.history": ({ row }) => <AccountHistory id={String(row.id)} /> }} …>
+```
+
+All four work with `virtual-scroll`. A details panel then has a fixed height (`height`, 160 by default) and scrolls inside itself, so the table always knows where every row sits.
+
+**Editing a row in place.** With `row-edit`, a pencil on each row turns its cells into inputs:
+
+```bash
+ftg generate table --from openapi/core-api.yaml --operation listUsers --features filters+pagination+row-edit
+```
+
+- The inputs are the form's widgets, and the row is checked by the Model before anything is sent.
+- The whole row is saved through the entity's `PUT` endpoint (`PATCH` when there is no `PUT`): fields without a column are sent as the row has them, a reference is sent as its ID, and a `version` goes back as it was read.
+- Enter or the check mark saves, Escape or the cross cancels. One row is edited at a time.
+- A validation error from the server lands on its cell. A conflict (409) is said above the table and what was typed stays.
+- Permissions are honoured: a field the user may not change stays as text and is not sent, a row with `capabilities.update: false` has no pencil, and without the endpoint's permission nothing can be edited.
+
+The feature is offered only when the API can save one row. The generator describes that endpoint in the table's api file and writes an `edit` block (the endpoint and one input per field) into the table file.
+
+**A pivot.** With `pivot`, a button swaps the rows for a summary of them:
+
+```bash
+ftg generate table --from openapi/ledger-api.yaml --operation listDepartments --features grouping+pivot+pagination
+```
+
+- One column goes down the side, another across the top, and each cell holds a total or a count of rows. Every row and every column has its own total.
+- The user picks all three from the toolbar. Columns marked `groupable` can go down the side or across the top; columns with an `aggregate` can fill the cells, and "Count of rows" is always there.
+- The choice is kept in the URL, so a pivot can be shared. Search and filters still narrow what is summarized.
+- Like grouping, it needs an endpoint that returns the whole list, and it needs two `groupable` columns. It cannot be combined with `tree`.
+- `options: { on: true, rows: "kind", columns: "active", value: "headcount" }` opens the table as a pivot and sets what the button starts with. `value: "#count"` counts rows.
+
+**Editing many rows at once.** With `batch-edit`, an "Edit rows" button turns every row into inputs:
+
+```bash
+ftg generate table --from openapi/sales-api.yaml --operation listCustomers --features pagination+batch-edit
+```
+
+- Changed cells are marked and counted. Typing the old value back is no longer a change, and a row's changes can be undone on their own.
+- Changes are kept while the user pages, sorts and filters.
+- "Save changes" first checks every changed row against the Model; while any of them is not valid, nothing is sent. Then it lists old and new values for a last look.
+- The rows are saved one after another through the entity's `PUT` (or `PATCH`) endpoint. A row that fails keeps what was typed, with the reason on its cell or on the row, and the others are saved. When everything was saved the table goes back to reading.
+- It uses the same `edit` block as `row-edit`, follows the same permissions, and the two cannot be on together.
+
+**The user's own layout.** Column widths, order, hidden and pinned columns and row density are remembered per table in the browser, and "Reset layout" brings back the default. A layout saved before the table changed is fitted to the new columns.
+
+**10,000+ rows.** With `virtual-scroll` only the rows in view are drawn. A table without it does the same by itself whenever it has more than 200 lines to draw at once (a big group opened, a whole tree expanded, a long list without pages): the table becomes a box that scrolls, and goes back to its natural height when there is less to show. An endpoint that returns everything is sorted and searched in the browser; a paged endpoint is loaded page after page as the user scrolls.
+
+**In the URL.** Page, sort, search and filters are kept in the URL, so a view can be shared and the back button works. Pass `urlState={false}` for a table in a dialog.
+
+**Cells:** `text`, `number`, `money`, `date`, `datetime`, `badge` (enums), `boolean`, `email`, `link`. Text is always escaped, and links only follow `http`, `https`, `mailto` and `tel`.
+
+**Row actions:** Edit (when the API has `PUT`/`PATCH`; it navigates to `/products/{id}/edit`, change `to` to your route) and Delete (when the API has `DELETE`; asks first, also for several selected rows).
+
+**Your own row actions.** Add an action with `kind: "custom"` to the table file and register a function under its `id`:
+
+```ts
+rowActions: [
+  { id: "approve", label: { key: "invoice.action.approve", default: "Approve" }, kind: "custom", bulk: true,
+    confirm: { title: { key: "invoice.action.approve.confirm", default: "Approve this invoice?" } } },
+],
+```
+
+```tsx
+<FtgProvider actions={{ approve: async (rows) => { await api.approve(rows.map((row) => row.id)); } }} …>
+```
+
+The function gets the rows the action applies to: one row from the row's menu, or every selected row when `bulk: true` puts it on the bulk bar. `confirm` asks first. When the function is done the list is loaded again; if it throws, the table says the action failed. List the id under `registry.actions` in `ftg.config.ts` so `ftg validate` knows it has a handler, and limit it like any action: `ftg access set invoice --action approve --require invoice.approve`.
+
+Wire it once, beside the form provider:
+
+```tsx
+<QueryClientProvider client={queryClient}>
+  <NuqsAdapter>
+    <FtgProvider ui={ui} apis={{ core }} navigate={router.push}>
+      <ListProductsTable />
+    </FtgProvider>
+  </NuqsAdapter>
+</QueryClientProvider>
+```
+
+To add a toolbar item, footer or behavior of your own, see [docs/adding-a-table-feature.md](docs/adding-a-table-feature.md).
+
+## What a form sends
+
+| Endpoint | Sent |
+| --- | --- |
+| `POST` (create) | Every field of the form |
+| `PUT` (replace) | Every field of the form, every time |
+| `PATCH` (change) | Only the fields the user changed, plus what the endpoint always needs |
+
+With a `PATCH` endpoint, a field that is not in the request means "leave it as it is". Nothing the user did not touch can be overwritten, which matters most when some fields are limited by permissions.
+
+- **Changed** means different from the record the form was filled with. Typing the old value back is not a change; a field the user emptied is sent as empty (`null` where the API allows it).
+- **Always sent:** fields that exist only to go back, such as the `version` a record was read with. The generator lists them under `alwaysSend` in the api file.
+- **Nothing changed:** no request is made, and the form says so.
+- **Rows edited in a table** follow the same rule, and are saved through the `PATCH` endpoint when the API has one.
+- **Validation** covers what is sent.
+
+The generator reads this from the spec (`partial: true` on the endpoint). It can be set by hand in the api file, for a `PUT` that accepts part of a record or a `PATCH` that wants everything:
+
+```ts
+export const updateCustomerApi = extendOperation(updateCustomerApiGen, { partial: true, alwaysSend: ["version"] });
+```
+
+## Permissions
+
+Limit who sees and changes an entity's form fields, table cells, endpoints and actions. Two halves, kept apart:
+
+| Half | Where it lives | Changes |
+| --- | --- | --- |
+| **What needs which permission** | One access file per entity, written by `ftg access` | When the rules change (a commit) |
+| **Which permissions this user has** | Your app, at runtime, through an adapter | Per user, per sign-in, on the fly |
+
+So user A and user B get different screens from the same files: the access file names keys (`product.price.view`), and your backend says which keys the signed-in user holds.
+
+### Limit something
+
+```bash
+npx ftg access set                 # in a terminal: asks what to limit, shows the result, writes once
+npx ftg access list                # what is limited, what can be named, every key in use
+```
+
+The same without questions (CI, scripts, agents):
+
+```bash
+# the whole entity, an endpoint, fields, a row action that each row must allow too
+npx ftg access set product --view product.view
+npx ftg access set product --operation createProduct --require product.create
+npx ftg access set product --field price,cost --view "product.{field}.view" --edit "product.{field}.edit|admin.all"
+npx ftg access set product --action delete --require product.delete --record-action delete
+npx ftg access remove product --field cost      # or --view, --operation, --action, --all
+```
+
+A requirement is one key, all of several (`a+b`) or any of several (`a|b`). `{entity}`, `{field}`, `{operation}` and `{action}` are filled in, so one flag covers several names. `--dry-run` and `--json` work as everywhere.
+
+It writes `src/entities/product/model/product.access.ts` (plain data, yours to edit) and the index `src/ftg/access.gen.ts`. Forms and tables are not touched: they look their entity up by name.
+
+```ts
+export const productAccess = defineAccess({
+  format: 1,
+  entity: "product",
+  view: { key: "product.view" },
+  operations: { createProduct: { key: "product.create" } },
+  fields: { price: { view: { key: "product.price.view" }, edit: { any: [{ key: "product.price.edit" }, { key: "admin.all" }] } } },
+  actions: { delete: { use: { key: "product.delete" }, recordAction: "delete" } },
+});
+```
+
+### Wire it once
+
+```tsx
+import { createPermissionStore, FtgProvider } from "ftg/form";
+import { access } from "@/ftg/access.gen";
+
+// One store for the app. It starts as "loading": nothing protected is shown yet.
+export const permissions = createPermissionStore();
+
+// After sign-in (and again whenever the user, tenant or role changes):
+const keys: string[] = await fetch("/api/me/permissions").then((response) => response.json());
+permissions.set(keys);          // every form and table on screen follows
+// permissions.reset()          on sign-out
+// permissions.setStatus("error") when the list could not be loaded
+
+<FtgProvider ui={ui} apis={apis} access={access} permissions={permissions}>
+```
+
+Already have a permission system (a hook, a store, a library)? Skip the store and pass your own adapter; it is two hooks:
+
+```ts
+const permissions: PermissionAdapter = {
+  useStatus: () => (useSession().ready ? "ready" : "loading"),
+  useCheck: () => useSession().can,      // (key: string) => boolean
+};
+```
+
+### What the user sees
+
+| Rule | Form | Table |
+| --- | --- | --- |
+| Entity `view`, or the endpoint's key, missing | Not drawn (`deniedFallback` if you pass one) | Not drawn, and no request is made |
+| Field `view` missing | Hidden, not validated, not sent | Column and its filter removed |
+| Field `edit` missing (`create` on create forms) | Read-only, not sent | — |
+| `recordScoped` field, row says no | Hidden / read-only | The cell shows "—", in exports too |
+| Action key missing | — | Row action, bulk action or tool removed |
+| `recordAction`, row says no | — | Removed for that row; bulk actions skip it |
+| Record has `capabilities.update: false` | Everything read-only, no submit button | — |
+
+Per-row decisions come from the API on each record: `{ …, capabilities: { update: true, delete: false, fields: { price: { view: true, update: false } } } }` (`capabilitiesPath` moves it). A row that does not answer is denied.
+
+Rules can only narrow, and when in doubt the answer is no: rules without an adapter, permissions still loading, or a failed load all show nothing protected.
+
+**This shapes the screen; it is not security.** The server must enforce the same rules and leave restricted values out of its responses.
+
+**Limited fields and saving.** A field the user may not change is never sent. With a `PATCH` endpoint that is all there is to it: absent means unchanged. With a `PUT` endpoint the record goes out without that field, so the stored value survives only if the API keeps it. `ftg validate` warns about such an endpoint (`ACCESS_FULL_UPDATE`) until you either use the PATCH endpoint or confirm the API's behaviour in the api file with `ignoresUnauthorizedFields: true`. On a create form, `ftg validate` also warns when a limited field is required.
+
+`ftg validate` also fails on a rule that matches no field or endpoint (after an API rename the field it protected would be open), a malformed requirement, an access file the app does not load (`ftg access sync` repairs the index), and, when `registry.permissionKeys` in `ftg.config.ts` lists your backend's keys, any key outside that list.
+
+## AI assistants
+
+ftg ships a skill: a short set of instructions that tells an AI coding assistant how to work with ftg in your project. With it, "add an edit form for invoices" or "let only managers see the salary column" becomes the right `ftg` command, an edit to the right file and a `ftg validate`, instead of a hand-written form.
+
+```bash
+ftg skill              # install or update it in .claude/skills/ftg/
+ftg skill --agents     # also add a pointer to it in AGENTS.md, for assistants that read that file
+```
+
+`ftg init` installs it for new projects (`--no-skill` to skip). Commit the files, so everyone's assistant has them, and run `ftg skill` again after upgrading ftg.
+
+What it teaches:
+
+- Generate with the CLI and edit the result; never write a form or table by hand, never edit a `*.gen.ts`.
+- Use flags and `--json` (an assistant has no terminal to answer questions in), and what the exit codes mean.
+- Run `ftg validate --json` after every change and follow each problem's `fix`.
+- Where files go, how the provider is wired, and how to register data sources, row actions and custom widgets.
+- How forms, tables and permissions are changed, in three reference files it reads only when the task needs them.
+
+The files are plain Markdown and yours to extend with your team's own rules. A file you edited is never overwritten without `--on-conflict`.
+
+## Generated tests
+
+Each form gets a test file beside its component, `features/<feature>/ui/<feature>-form.test.tsx`, written for the runner the project already has (Vitest or Jest, found in the project or a parent `package.json`). With Testing Library and MSW it checks:
+
+1. every field renders;
+2. required fields show an error and nothing is sent (on an edit form: after a required field is emptied);
+3. the request body equals the expected write shape and passes the model's validation;
+4. a server validation error lands on its field.
+
+Edit forms also check that the record is loaded through the paired `GET` and shown.
+
+Each table gets one too, `features/<feature>/ui/<feature>-table.test.tsx`. It checks that the columns and the API's rows show, and then only what that table and its endpoint have: that the next page, a sort, a filter and a search are asked of the API with the parameters the spec names, and that a row is deleted only after it is confirmed.
+
+- The values are worked out at generation time and written into the file as plain literals, so the test reads as expectations and fails when the form or its api definition drifts.
+- Tests draw with `testUi` from `ftg/testing` (native elements) and a flat layout, so they check the form's data contract and do not depend on your UI kit or on the form being a wizard or tabs.
+- When no valid value can be worked out for a field (a required field with an unusual `pattern`, an array or object), the affected tests are written as `it.todo` with the reason, and the command warns. Nothing is guessed.
+- Without a runner no test is written and the command says what to install. `--no-tests` skips them.
+- A test file is yours to extend: like a form file, it is replaced silently only while untouched.
+
+Needed in the project: `vitest jsdom @testing-library/react @testing-library/user-event msw` (for Jest: `jest jest-fixed-jsdom` instead of `vitest jsdom`). The Jest output is generated but has not been run against a real Jest setup yet.
+
+`ftg/testing` also exports the helpers the tests use (`fillForm`, `submitForm`, `invalidFields`, `fieldError`, `createTestApi`, `validationErrorBody`) for tests you write by hand.
+
+## Live preview
+
+```bash
+ftg preview create-user
+```
+
+Opens the form in your browser, drawn with your own components and your stylesheet, against a stand-in backend. It is one page served from inside your project by the project's own Vite; nothing is written into the project and nothing is sent anywhere.
+
+- **Forms and tables:** `ftg preview list-products` opens a table the same way, served from generated sample rows (25, 250 or 10,000) by a stand-in backend that pages, sorts and filters as the table's api file says. Each request the table makes is shown under it.
+- **Live:** saving the form or table file updates the page.
+- **What you can try:** dark mode, RTL, a server that rejects the submit (to see where errors land), and a panel showing the exact request body each submit would send. Edit forms start with a sample record; dropdowns get sample options.
+- **In `ftg create`:** the layout step of a form and the features step of a table always show the terminal sketch and, where it can run, offer "Open live preview". The page then follows each choice you try, before the form or table is written.
+- **Works without a Vite config:** in a Next.js project it uses your tsconfig aliases and your PostCSS setup (Tailwind through `@tailwindcss/postcss`). It needs `vite` installed, which is already there if the project uses Vitest.
+- **No desktop browser** (SSH, CI, no display): the server starts and prints the URL without opening anything; the wizard falls back to the sketch. `--no-open` does the same on request, `--port` picks the port, `--json` prints the URL as one JSON document.
+- The stylesheet is the one shadcn recorded in `components.json`, or the usual `globals.css` / `index.css`. If none is found the page says so and uses plain Tailwind.
+
+The stand-in backend is a small in-page client, not MSW, so no service worker file is added to your `public/` folder.
+
+## Running it again
+
+- `*.gen.ts` is always rewritten.
+- A form file is rewritten silently only if it is exactly what ftg last wrote (its hash is in `*.source.json`).
+- If you edited it, ftg asks: keep yours, replace, show the diff, or write the new version beside it as `.new`. Without a terminal, pass `--on-conflict keep|replace|new`; with no flag the command stops with exit code 2 and changes nothing.
+- All files are written at the end, after every question is answered. `--dry-run` shows the plan and writes nothing.
+
+## Rules the CLI follows
+
+- `--json` on every command prints one JSON document and never asks.
+- Exit codes: `0` ok, `1` validation failed, `2` config or usage error.
+- No prompt without a terminal: the command fails with exit code 2 and names the missing flag.
+- Every error says how to fix it.
+- Schemas are plain data. Functions (data sources, custom transforms, widgets) are registered by name; `ftg validate` rejects a function inside a schema.
+
+## shadcn/ui
+
+Forms are drawn with your project's own components through `ftg.ui.ts`, so they follow your theme and you can restyle them. `ftg init` checks for shadcn/ui, explains why it is needed, and offers to run `npx shadcn@latest init`; declining stops with nothing changed. If shadcn is present but components are missing, only those are added.
+
+To move to another kit later (for example a company `@acme/ui` with the same components), change the imports in `ftg.ui.ts`. Nothing else imports the kit.
+
+shadcn has no Jalali (Persian) date picker. The built-in `date` widget is Gregorian; a Jalali picker is a custom widget (see below).
+
+## Input types
+
+Built in: `text`, `email`, `password`, `phone`, `textarea`, `number`, `money`, `select`, `radio`, `switch`, `date`, `datetime`, `hidden`, `line-items`.
+
+Two ways to add one:
+
+- **In your project**, today: write a component that takes `WidgetProps`, export it from `src/ftg/registry/index.ts` under a name, list the name in `ftg.config.ts` (`registry.widgets`), and use `widget: "that-name"` in a form.
+- **In this package**, for everyone: `npm run widget:new -- <name>`. See [docs/adding-a-widget.md](docs/adding-a-widget.md), which also states the backward-compatibility rules.
+
+## Developing
+
+```bash
+npm install
+npm test          # vitest: generators, CLI flows, the wizard, the engine in jsdom
+npm run typecheck
+npm run build     # tsup → dist/
+```
+
+## Not built yet
+
+For tables: a "New" button. Within stage 4: a pivot by more than one column each way, a pivot worked out by the server, one request for a whole batch (rows are saved one by one), and a warning before leaving the page with unsaved changes. Within stage 3: moving between cells with the arrow keys, a "reload or overwrite" choice on a conflict; in a grid of lines, rules per line (`visibleWhen`), reordering lines by dragging, and a list inside a line. Within stage 2: grouping by more than one column, grouping and totals calculated by the server, children loaded when a parent is opened, and which groups, parents and details are open is not kept in the URL. Also: a shared-package target in monorepos, `ftg api diff`, `ftg doctor`, file uploads and lists of plain values (tags). For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from the design doc.

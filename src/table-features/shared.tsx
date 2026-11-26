@@ -23,12 +23,32 @@ export function DebouncedInput({
   const [text, setText] = useState(value);
   const latest = useRef(onChange);
   latest.current = onChange;
-  useEffect(() => setText(value), [value]);
+  /** Values this box reported that have not come back yet, oldest first. */
+  const pending = useRef<string[]>([]);
+  /** What the box last reported, or last took over from outside. */
+  const settled = useRef(value);
   useEffect(() => {
-    if (text === value) return;
-    const timer = setTimeout(() => latest.current(text), 300);
+    // A value this box reported comes back a moment later (the URL is written in between). By then
+    // more may have been typed: its own echo must never replace what is in the box.
+    const echo = pending.current.indexOf(value);
+    if (echo >= 0) {
+      pending.current = pending.current.slice(echo + 1);
+      return;
+    }
+    if (value === settled.current) return;
+    // A change from somewhere else ("Clear filters", a link, the back button) does replace it.
+    pending.current = [];
+    settled.current = value;
+    setText(value);
+  }, [value]);
+  useEffect(() => {
+    if (text === settled.current) return;
+    const timer = setTimeout(() => {
+      settled.current = text;
+      pending.current.push(text);
+      latest.current(text);
+    }, 300);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
   const Input = runtime.ui.Input;
   return <Input type={type ?? "text"} className={className ?? "h-8 w-44"} value={text} placeholder={label} aria-label={label} onChange={(event) => setText(event.target.value)} />;

@@ -274,7 +274,7 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
       throw new CliError({
         code: "OPERATION_NO_BODY",
         message: `"${operationId}" has no JSON request body, so there is nothing to build a form from.`,
-        fix: "Add a requestBody that references a named schema (see openapi-backend-rules.md, section 4).",
+        fix: "Add a requestBody that references a named schema (see docs/openapi-backend-rules.md in the ftg package, section 4).",
         operation: operationId,
       });
     }
@@ -283,7 +283,7 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
       throw new CliError({
         code: "OPERATION_UNION_BODY",
         message: `"${operationId}" has a oneOf/anyOf request body; a form cannot know which fields to show.`,
-        fix: "Use separate endpoints or a single object schema (see openapi-backend-rules.md, section 12).",
+        fix: "Use separate endpoints or a single object schema (see docs/openapi-backend-rules.md in the ftg package, section 12).",
         operation: operationId,
       });
     }
@@ -407,7 +407,7 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
           operation: operationId,
           field: name,
           message: `"${name}" is in the write shape of "${operationId}" but has no matching field in the read shape; the edit form starts with it empty.`,
-          fix: `Add a toForm transform for "${name}" in the feature's api file (<feature>.api.ts), or name the fields so they pair (see openapi-backend-rules.md, section 8).`,
+          fix: `Add a toForm transform for "${name}" in the feature's api file (<feature>.api.ts), or name the fields so they pair (see docs/openapi-backend-rules.md in the ftg package, section 8).`,
         });
       }
     }

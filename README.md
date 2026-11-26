@@ -12,7 +12,14 @@ One package with these parts:
 | `ftg/table` | The table engine (client): `<FtgTable>`. Needs `@tanstack/react-table`, `@tanstack/react-query` and `nuqs` |
 | `ftg/testing` | Test helpers and a native-element UI kit, used by the generated tests |
 
-The design it implements is in `front-end-boilerplate-docs/forms-tables/forms-tables-system.md`; the rules a backend spec must follow are in `openapi-backend-rules.md` in the same folder.
+The documents it is built from are in [docs/](docs):
+
+| Document | What it is |
+| --- | --- |
+| [openapi-backend-rules.md](docs/openapi-backend-rules.md) | The rules an OpenAPI spec must follow for generation to work well. For backend teams; the CLI's error messages point at its sections |
+| [Front-Structure.md](docs/Front-Structure.md) | The feature-first folder structure generated code follows |
+| [forms-tables-system.md](docs/forms-tables-system.md) | The design of the forms and tables system |
+| [ftg-guard-integration.md](docs/ftg-guard-integration.md) | The design of permissions, with a table of what is built and what differs |
 
 ## Quick start
 
@@ -504,4 +511,4 @@ npm run build     # tsup → dist/
 
 ## Not built yet
 
-For tables: a "New" button. Within stage 4: a pivot by more than one column each way, a pivot worked out by the server, one request for a whole batch (rows are saved one by one), and a warning before leaving the page with unsaved changes. Within stage 3: moving between cells with the arrow keys, a "reload or overwrite" choice on a conflict; in a grid of lines, rules per line (`visibleWhen`), reordering lines by dragging, and a list inside a line. Within stage 2: grouping by more than one column, grouping and totals calculated by the server, children loaded when a parent is opened, and which groups, parents and details are open is not kept in the URL. Also: a shared-package target in monorepos, `ftg api diff`, `ftg doctor`, file uploads and lists of plain values (tags). For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from the design doc.
+For tables: a "New" button. Within stage 4: a pivot by more than one column each way, a pivot worked out by the server, one request for a whole batch (rows are saved one by one), and a warning before leaving the page with unsaved changes. Within stage 3: moving between cells with the arrow keys, a "reload or overwrite" choice on a conflict; in a grid of lines, rules per line (`visibleWhen`), reordering lines by dragging, and a list inside a line. Within stage 2: grouping by more than one column, grouping and totals calculated by the server, children loaded when a parent is opened, and which groups, parents and details are open is not kept in the URL. Also: a shared-package target in monorepos, `ftg api diff`, `ftg doctor`, file uploads and lists of plain values (tags). For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md).

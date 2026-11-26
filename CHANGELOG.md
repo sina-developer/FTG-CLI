@@ -2,6 +2,15 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.8.1
+
+The repository stands on its own.
+
+- The documents ftg is built from now live in `docs/` and ship with the package: `openapi-backend-rules.md` (what a spec must follow), `Front-Structure.md` (the folder structure generated code follows), `forms-tables-system.md` and `ftg-guard-integration.md` (the designs).
+- CLI messages that send you to the backend rules name the file in the package (`docs/openapi-backend-rules.md in the ftg package, section …`).
+- Nothing in the repository refers to files outside it any more.
+- Fixed: the search box of a table could be overwritten by its own earlier value arriving late from the URL, undoing what was typed (or cleared) in the meantime.
+
 ## 0.8.0
 
 A skill for AI assistants.

@@ -83,7 +83,7 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
     throw new CliError({
       code: "LIST_NO_RESPONSE",
       message: `"${operationId}" documents no JSON response, so there is nothing to build columns from.`,
-      fix: "Document the 200 response with a named schema (see openapi-backend-rules.md, section 10).",
+      fix: "Document the 200 response with a named schema (see docs/openapi-backend-rules.md in the ftg package, section 10).",
       operation: operationId,
     });
   }
@@ -163,7 +163,7 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
   if (sortParam) {
     const values = Array.isArray(sortParam.schema.enum) ? (sortParam.schema.enum as unknown[]).map(String) : [];
     if (values.length === 0) {
-      warn("SORT_NOT_LISTED", `"${sortParam.name}" does not list the fields it can sort by, so the table offers no sorting.`, "List the sortable fields as an `enum` on the sort parameter (see openapi-backend-rules.md, section 10).");
+      warn("SORT_NOT_LISTED", `"${sortParam.name}" does not list the fields it can sort by, so the table offers no sorting.`, "List the sortable fields as an `enum` on the sort parameter (see docs/openapi-backend-rules.md in the ftg package, section 10).");
     } else {
       const fields: NonNullable<QueryDef["sort"]>["fields"] = {};
       for (const value of values) {

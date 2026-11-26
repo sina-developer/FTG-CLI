@@ -14,7 +14,7 @@ ftg turns an OpenAPI spec into forms and tables. A CLI reads the spec and writes
 3. **Run the CLI with flags and `--json`.** There is no terminal to answer questions in. `ftg create` and the `ftg access set` wizard need a person; use `ftg generate form|table` and `ftg access set <entity> --field …` instead. A missing flag exits with code 2 and names the flag.
 4. **Run `ftg validate --json` after every change** to a schema, an access file or the spec. Exit code 1 means something is wrong; every problem has a `fix`. Do not finish while it fails.
 5. **Schemas are plain data.** No functions, no JSX, no imports of components inside `*.form.ts`, `*.table.ts`, `*.model.ts`, `*.access.ts`. Behaviour is registered by name on `<FtgProvider>` (widgets, data sources, row actions, cells) and referenced by that name.
-6. **Respect the folders.** A form or table is its own feature (`src/features/<feature>/`), a model belongs to its entity (`src/entities/<entity>/`), and `src/ftg/` holds only shared wiring. Never put domain code under `src/ftg/`. Read the real paths from `ftg.config.ts` (`paths`, `root`).
+6. **Respect the folders.** A form or table is its own feature (`src/features/<feature>/`), a model belongs to its entity (`src/entities/<entity>/`), and `src/ftg/` holds only shared wiring. Never put domain code under `src/ftg/`. Read the real paths from `ftg.config.ts` (`paths`, `root`). The structure itself is described in `docs/Front-Structure.md` of the ftg package.
 7. **Do not invent what the API cannot do.** A table offers a sort, a filter, grouping or row editing only when the spec supports it; the CLI refuses otherwise and says why. Report that to the user instead of working around it.
 8. **Permissions here shape the screen only.** Say so when you add them; the server must enforce the same rules.
 
@@ -111,6 +111,7 @@ Provider props, the API client contract, data sources, row actions, translations
 - "no API client named …": the name in `apis={{ … }}` must match the schema's `operation.api` or `query.api`.
 - "tables need these components in ftg.ui.ts": run `ftg generate table` again; it adds them or prints the lines to add.
 - Classes missing in the browser: the global CSS needs `@import "ftg/styles.css";` after `@import "tailwindcss";`.
+- The spec is the problem (no `operationId`, an inline or union request body, sort fields not listed, `$ref`s into other files): the rules a spec must follow are in `docs/openapi-backend-rules.md` of the ftg package (`node_modules/ftg/docs/`). The error names the section; pass it on to whoever owns the API instead of patching around it.
 - A field or column the user asked for is not there: it is not in the spec's schema for that operation. Do not add it to a `*.gen.ts`; tell the user, or override in the `.model.ts` / `.api.ts` beside it if the spec is known to be behind.
 
 ## Do not

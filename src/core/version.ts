@@ -1,5 +1,5 @@
 /** Package version, used in provenance files and `ftg --version`. A test keeps it in sync with package.json. */
-export const FTG_VERSION = "0.8.0";
+export const FTG_VERSION = "0.8.1";
 
 /**
  * Version of the serialized schema format (Model and Form files).

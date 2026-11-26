@@ -70,7 +70,7 @@ export async function loadSpec(source: string, projectRoot: string): Promise<Loa
     throw new CliError({
       code: "SPEC_VERSION",
       message: `${source} is not an OpenAPI 3.x document (found ${typeof version === "string" ? `openapi: ${version}` : "no openapi version"}).`,
-      fix: "Use OpenAPI 3.1 or 3.0.3. Swagger 2.0 is not supported; see openapi-backend-rules.md.",
+      fix: "Use OpenAPI 3.1 or 3.0.3. Swagger 2.0 is not supported; see docs/openapi-backend-rules.md in the ftg package.",
     });
   }
 
@@ -93,7 +93,7 @@ export function deref(doc: Json, node: unknown, seen: Set<string> = new Set()): 
     throw new CliError({
       code: "SPEC_EXTERNAL_REF",
       message: `The spec references another file (${ref}).`,
-      fix: "Bundle the spec into a single file so every $ref starts with #/ (see openapi-backend-rules.md, section 1).",
+      fix: "Bundle the spec into a single file so every $ref starts with #/ (see docs/openapi-backend-rules.md in the ftg package, section 1).",
     });
   }
   if (seen.has(ref)) return { node: {}, name: ref.split("/").pop() };

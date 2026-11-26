@@ -161,7 +161,7 @@ export async function runCreate(options: { cwd: string; dryRun?: boolean }): Pro
     throw new CliError({
       code: "NO_OPERATIONS",
       message: what === "table" ? "This spec has no GET list endpoint with an operationId." : "This spec has no POST, PUT or PATCH endpoint with a JSON body and an operationId.",
-      fix: "Check the spec against openapi-backend-rules.md (sections 2 to 4 and 10).",
+      fix: "Check the spec against docs/openapi-backend-rules.md in the ftg package (sections 2 to 4 and 10).",
     });
   }
 

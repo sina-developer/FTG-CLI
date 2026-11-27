@@ -1,4 +1,6 @@
 import type { Conventions, FormDef, ValidationErrorConvention } from "../core/types";
+import { splitDuration, type DurationKind } from "../widgets/duration/duration";
+import { formatJalali, isoToJalali } from "../widgets/jalali-date/jalali";
 
 import { testTableUi } from "./test-table-ui";
 import { testUi as formUi } from "./test-ui";
@@ -108,8 +110,8 @@ export function invalidFields(): string[] {
 export async function fillForm(user: TestUser, values: Record<string, unknown>): Promise<void> {
   for (const [name, value] of Object.entries(values)) {
     const control = await until(() => document.querySelector<HTMLElement>(`[data-ftg-field="${name}"] [id$="-${name}"]`), `field "${name}"`);
-    if (Array.isArray(value)) {
-      // A grid of lines: add each line, then fill its cells like any other control.
+    if (Array.isArray(value) && control.closest("[data-ftg-lines]")) {
+      // A grid of lines or a list of cards: add each item, then fill its fields like any other control.
       const grid = control.closest<HTMLElement>("[data-ftg-lines]") ?? control;
       for (const [index, line] of value.entries()) {
         const add = await until(() => grid.querySelector<HTMLButtonElement>("[data-ftg-add-line] button"), `the add button of "${name}"`);
@@ -125,7 +127,98 @@ export async function fillForm(user: TestUser, values: Record<string, unknown>):
   }
 }
 
+/** `{` and `[` start key descriptors in user-event; doubling them types the character. */
+const typed = (text: string) => text.replace(/[{[]/g, "$&$&");
+
+async function retype(user: TestUser, control: Element, text: string): Promise<void> {
+  await user.clear(control);
+  if (text !== "") await user.type(control, typed(text));
+}
+
+/** Fills a control made of several parts. Returns false for a control that is filled like a plain input. */
+async function fillWidget(user: TestUser, control: HTMLElement, value: unknown, name: string): Promise<boolean> {
+  const root = control.closest<HTMLElement>("[data-ftg-widget]");
+  const kind = root?.dataset.ftgWidget;
+  if (!root || !kind) return false;
+  const list = Array.isArray(value) ? value.map(String) : [];
+  const part = (selector: string, what: string) => until(() => root.querySelector<HTMLElement>(selector), `${what} of "${name}"`);
+
+  switch (kind) {
+    case "multi-select":
+      for (const entry of list) {
+        if (root.querySelector(`[data-ftg-chip="${entry}"]`)) continue;
+        await until(() => [...(control as HTMLSelectElement).options].find((option) => option.value === entry), `option "${entry}" of "${name}"`);
+        await user.selectOptions(control, entry);
+        await part(`[data-ftg-chip="${entry}"]`, `the chip "${entry}"`);
+      }
+      return true;
+    case "checkbox-group":
+      await part("[data-ftg-choice]", "the choices");
+      for (const box of root.querySelectorAll<HTMLInputElement>("[data-ftg-choice] input[type=checkbox]")) {
+        const wanted = list.includes(box.closest<HTMLElement>("[data-ftg-choice]")?.dataset.ftgChoice ?? "");
+        if (box.checked !== wanted) await user.click(box);
+      }
+      return true;
+    case "tags":
+      for (const entry of list) await user.type(control, `${typed(entry)}{Enter}`);
+      return true;
+    case "transfer-list":
+      for (const entry of list) {
+        if (root.querySelector(`[data-ftg-side="chosen"] [data-ftg-item="${entry}"]`)) continue;
+        await user.click(await part(`[data-ftg-side="available"] [data-ftg-item="${entry}"]`, `item "${entry}"`));
+      }
+      return true;
+    case "segmented":
+    case "rating": {
+      const choice = await part(`[data-ftg-choice="${String(value)}"]`, `choice "${String(value)}"`);
+      if (choice.getAttribute("aria-checked") !== "true") await user.click(choice);
+      return true;
+    }
+    case "month": {
+      const [year = "", month = ""] = String(value ?? "").split("-");
+      await until(() => [...(control as HTMLSelectElement).options].find((option) => option.value === month), `month "${month}" of "${name}"`);
+      await user.selectOptions(control, month);
+      await retype(user, await part(`[id="${control.id}--year"]`, "the year"), year);
+      return true;
+    }
+    case "duration": {
+      // Typed as hours and minutes, whatever the field keeps.
+      const parts = splitDuration(value, (root.dataset.ftgUnit ?? "minutes") as DurationKind);
+      await retype(user, control, parts.hours);
+      await retype(user, await part(`[id="${control.id}--minutes"]`, "the minutes"), parts.minutes);
+      return true;
+    }
+    case "jalali-date": {
+      // The field keeps a Gregorian day; a person types it in the Persian calendar.
+      const date = isoToJalali(value);
+      await retype(user, control, date ? formatJalali(date) : String(value ?? ""));
+      return true;
+    }
+    case "slider": {
+      // A handle cannot be typed into: it is moved to the value.
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      await user.click(control);
+      setValue?.call(control, String(value ?? ""));
+      control.dispatchEvent(new Event("input", { bubbles: true }));
+      await until(() => ((control as HTMLInputElement).value === String(value ?? "") ? true : null), `the value of "${name}"`);
+      return true;
+    }
+    case "key-value": {
+      const entries = Object.entries((value ?? {}) as Record<string, unknown>);
+      for (const [index, [key, entry]] of entries.entries()) {
+        await user.click(await part("[data-ftg-add-pair] button", "the add button"));
+        await retype(user, await part(`[id="${control.id}--key-${index}"]`, `row ${index + 1}`), key);
+        await retype(user, await part(`[id="${control.id}--value-${index}"]`, `row ${index + 1}`), String(entry ?? ""));
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 async function fillControl(user: TestUser, control: HTMLElement, value: unknown, name: string): Promise<void> {
+  if (await fillWidget(user, control, value, name)) return;
   {
     const text = String(value ?? "");
 
@@ -139,9 +232,7 @@ async function fillControl(user: TestUser, control: HTMLElement, value: unknown,
     } else if (control instanceof HTMLInputElement && control.type === "checkbox") {
       if (control.checked !== Boolean(value)) await user.click(control);
     } else {
-      await user.clear(control);
-      // `{` and `[` start key descriptors in user-event; doubling them types the character.
-      if (text !== "") await user.type(control, text.replace(/[{[]/g, "$&$&"));
+      await retype(user, control, text);
     }
   }
 }

@@ -77,6 +77,8 @@ Keep read and write schemas separate even when they look identical today. If you
 - **Constraints are declared, not only enforced in code:** `minLength`, `maxLength`, `minimum`, `maximum`, `pattern`, `minItems`, `maxItems`. They become client-side validation.
 - `pattern` uses plain regex syntax that also works in JavaScript (no lookbehind, no possessive quantifiers).
 - Write objects set `additionalProperties: false`.
+- **A map** (free pairs such as labels or metadata) is the one exception: declare it as its own property, `type: object` with `additionalProperties` saying what each value is (`{ type: string }`), and no `properties`.
+- **A list of plain values** says what it is a list of: `items` with an enum for a fixed set of choices, `items: { type: string }` for free values. `minItems` and `maxItems` become limits in the form.
 - Field names are camelCase and the same in read and write shapes.
 - Add `title` (short human label) and `description` where useful. `title` becomes the default form label and table header.
 - Add `example` values. They become test data and preview data.
@@ -89,6 +91,11 @@ Keep read and write schemas separate even when they look identical today. If you
 | Instant (created, logged in) | `type: string, format: date-time`, UTC, ISO 8601 | Local time without offset |
 | ID | `type: string, format: uuid`, or `type: integer, format: int64` | Untyped |
 | Email / URL | `format: email` / `format: uri` | Plain string |
+| Time of day | `type: string, format: time` (`10:30` or `10:30:00`) | A `date-time` with a dummy date |
+| Month of a year (a billing period) | `type: string, format: month` (`2026-03`) | Two separate numbers |
+| Length of time | `type: string, format: duration` (ISO 8601, `PT1H30M`), or an integer whose name says the unit (`durationMinutes`, `durationSeconds`) | A number with no unit in its name |
+| Share or percentage | `type: number` named `…Percent`, either 0 to 100, or 0 to 1 with `maximum: 1` | A text with a `%` in it |
+| Colour | `type: string, format: color` (`#rrggbb`) | A colour name |
 | Integer | `format: int32` or `int64` | `type: number` for integers |
 | Money | Integer in minor units (`int64`) + `x-money` (section 11), or a decimal string | Floating-point `number` |
 | File | See section 9 | Base64 strings in JSON |
@@ -116,6 +123,19 @@ User:
 ```
 
 The generator pairs `countryId` ↔ `country` by name. Any other naming forces a hand-written mapping.
+
+**Several of them** pair the same way, in the plural: `<name>Ids` in the write shape, a list of references named `<name>s` in the read shape.
+
+```yaml
+UserCreate:
+  properties:
+    roleIds: { type: array, items: { type: integer } }      # write: IDs only
+User:
+  properties:
+    roles: { type: array, items: { $ref: '#/components/schemas/RoleRef' } }   # read: id + name each
+```
+
+When the choices of one field depend on another (the cities of a country), say so with `x-depends-on` (section 11) and let the list endpoint filter by the parent (`GET /cities?countryId=…`).
 
 Every referenced resource used in a dropdown has a list endpoint (`GET /countries`), so the form can load the options.
 
@@ -170,6 +190,7 @@ Use these only where plain OpenAPI cannot say it. They describe data, never UI.
 | --- | --- | --- |
 | `x-money` | Money field | `x-money: { unit: minor, currency: IRR }` or `{ unit: minor, currencyField: currency }` |
 | `x-enum-labels` | Enum schema | `x-enum-labels: { active: Active, suspended: Suspended }` |
+| `x-depends-on` | Field whose choices depend on other fields of the same body | `x-depends-on: [countryId]` on `cityId` |
 | `x-file` | File field | `x-file: { accept: [image/png, application/pdf], maxBytes: 5242880 }` |
 
 Do not add widget, layout or color hints (`x-widget: radio`). The front end decides how things look.

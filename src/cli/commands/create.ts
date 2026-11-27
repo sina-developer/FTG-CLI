@@ -334,7 +334,7 @@ export async function runCreate(options: { cwd: string; dryRun?: boolean }): Pro
       );
       let view: TableView;
       try {
-        view = buildTableView(list, features[id] as string, picked, picked.includes("row-edit") || picked.includes("batch-edit") ? editFor(spec, list, api) : undefined);
+        view = buildTableView(list, features[id] as string, picked, picked.includes("row-edit") || picked.includes("batch-edit") ? editFor(spec, list, api, loaded.config.defaultWidgets) : undefined);
       } catch (error) {
         if (!(error instanceof CliError)) throw error;
         p.log.warn(`${error.problem.message}${error.problem.fix ? `\n${error.problem.fix}` : ""}`);

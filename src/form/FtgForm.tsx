@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { FormProvider, useForm, type FieldErrors as RhfErrors, type Resolver } from "react-hook-form";
 import { fieldDecision, recordCapabilities, surfaceAllowed, type FieldDecision } from "../core/access";
 import { initialValues } from "../core/form-values";
-import type { FormDef, SectionView } from "../core/types";
+import type { FieldDef, FormDef, SectionView } from "../core/types";
 import { SCHEMA_FORMAT } from "../core/version";
 import { useFtg } from "./context";
 import { FtgField } from "./FtgField";
@@ -37,7 +37,7 @@ export type FtgFormProps = {
 type Values = Record<string, unknown>;
 
 export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, deniedFallback, className }: FtgFormProps) {
-  const { ui, t, apis, transforms } = useFtg();
+  const { ui, t, apis, transforms, widgetMeta } = useFtg();
   const idPrefix = useId();
   const operation = form.operation;
   if (!operation || typeof operation !== "object") {
@@ -76,8 +76,8 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
 
   const record = initial ?? loaded;
   const defaults = useMemo<Values>(() => {
-    return initialValues(views, operation, record, transforms);
-  }, [record, operation, transforms, views]);
+    return initialValues(views, operation, record, transforms, widgetMeta);
+  }, [record, operation, transforms, views, widgetMeta]);
 
   // Permissions: what the user may see and change on this entity. Decisions only narrow.
   const guard = useGuard(form.model.entity);
@@ -146,7 +146,7 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
     const convention = api?.conventions?.validationErrors ?? defaultValidationErrors;
     const statuses = operation.validationErrorStatus ?? convention.status;
     if (statuses.includes(status) || convention.status.includes(status)) {
-      const mapped = mapServerErrors(data, convention, fieldNames, views.filter((view) => view.widget === "line-items").map((view) => view.name));
+      const mapped = mapServerErrors(data, convention, fieldNames, views.filter((view) => isObjectList(operation.write.fields[view.name])).map((view) => view.name));
       for (const [name, message] of Object.entries(mapped.fields)) {
         methods.setError(name, { type: "server", message });
       }
@@ -350,4 +350,9 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
       </form>
     </FormProvider>
   );
+}
+
+/** A list whose items are objects (lines, cards): an error can belong to one field of one item. */
+function isObjectList(field: FieldDef | undefined): boolean {
+  return field?.type === "array" && field.items?.type === "object";
 }

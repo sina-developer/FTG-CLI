@@ -228,7 +228,7 @@ export async function prepare(options: Pick<GenerateOptions, "cwd" | "from" | "o
       }
       return still;
     });
-    const ir = buildResource(spec, tag, [...new Set([...known, ...requested])], api);
+    const ir = buildResource(spec, tag, [...new Set([...known, ...requested])], api, { defaultWidgets: loaded.config.defaultWidgets });
     warnings.push(...ir.warnings);
 
     for (const id of known) {
@@ -270,7 +270,7 @@ export async function prepare(options: Pick<GenerateOptions, "cwd" | "from" | "o
       // Editing in place is described from the endpoint that saves one row.
       const editFeature = ["row-edit", "batch-edit"].find((name) => names.includes(name));
       const wantsEdit = Boolean(editFeature) && Boolean(list.query.update);
-      const edit = wantsEdit ? editFor(spec, list, api) : undefined;
+      const edit = wantsEdit ? editFor(spec, list, api, loaded.config.defaultWidgets) : undefined;
       if (wantsEdit && !edit) {
         throw new CliError({
           code: "TABLE_FEATURE_UNAVAILABLE",

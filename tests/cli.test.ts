@@ -435,11 +435,11 @@ describe("ftg validate", () => {
     await runInit({ cwd: dir });
     await runGenerate({ cwd: dir, from: spec, operations: ["createUser"] });
     const formPath = path.join(dir, CREATE_FORM);
-    writeFileSync(formPath, readFileSync(formPath, "utf8").replace('widget: "date"', 'widget: "jalali-date"'));
+    writeFileSync(formPath, readFileSync(formPath, "utf8").replace('widget: "date"', 'widget: "acme-date"'));
     expect((await runValidate({ cwd: dir })).errors.map((error) => error.code)).toEqual(["WIDGET_UNKNOWN"]);
 
     const configPath = path.join(dir, "ftg.config.ts");
-    writeFileSync(configPath, readFileSync(configPath, "utf8").replace("widgets: [], dataSources: []", 'widgets: ["jalali-date"], dataSources: ["country.options"]'));
+    writeFileSync(configPath, readFileSync(configPath, "utf8").replace("widgets: [], dataSources: []", 'widgets: ["acme-date"], dataSources: ["country.options"]'));
     const result = await runValidate({ cwd: dir });
     expect(result).toMatchObject({ ok: true, errors: [], warnings: [] });
   });

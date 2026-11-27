@@ -3,14 +3,14 @@ import { applyToWrite, builtinTransforms } from "../../core/transforms";
 import type { FieldDef, FieldView, OperationDef } from "../../core/types";
 import { PACKAGE_NAME } from "../../core/version";
 import { shapeToZod } from "../../core/zod";
-import { widgetMetaByName } from "../../widgets/metas";
+import { projectMetas } from "../project/widgets";
 import type { Diagnostic, ResourceIR } from "../openapi/ir";
 import { printTs, raw } from "../util/print-ts";
 import { buildPayload } from "../../form/submit";
 import { buildRecord, pick, pickOther } from "./fixtures";
 import type { FormView } from "./form";
 
-const TEXT_WIDGETS = new Set(["text", "email", "password", "phone", "textarea", "number", "money"]);
+const TEXT_WIDGETS = new Set(["text", "email", "password", "phone", "textarea", "number", "money", "url", "slug", "color"]);
 
 export type TestRunner = "vitest" | "jest";
 
@@ -39,13 +39,14 @@ export function buildFormTest(
   const operation = ir.operations[operationId] as OperationDef;
   const warnings: Diagnostic[] = [];
   const views: FieldView[] = view.sections.flatMap((section) => section.fields);
-  const drawn = views.filter((entry) => !widgetMetaByName[entry.widget]?.hidden);
+  const metas = projectMetas();
+  const drawn = views.filter((entry) => !metas[entry.widget]?.hidden);
   const fields = operation.write.fields;
   const isEdit = operation.kind !== "create";
   const requiredDrawn = drawn.filter((entry) => fields[entry.name]?.required).map((entry) => entry.name);
   // What an untouched form reports on submit. Worked out by validating the empty form, because
   // "required" does not always mean "can be empty": a required on/off field always has a value.
-  const emptyCheck = shapeToZod({ fields }).safeParse(applyToWrite(operation.toWrite, initialValues(views, operation)));
+  const emptyCheck = shapeToZod({ fields }).safeParse(applyToWrite(operation.toWrite, initialValues(views, operation, undefined, undefined, metas)));
   const emptyErrors = new Set(emptyCheck.success ? [] : emptyCheck.error.issues.map((issue) => String(issue.path[0] ?? "")));
   const invalidWhenEmpty = drawn.map((entry) => entry.name).filter((name) => emptyErrors.has(name));
   const unsupported: string[] = [];
@@ -56,7 +57,7 @@ export function buildFormTest(
   let formValues: Record<string, unknown>;
   if (isEdit) {
     record = buildRecord(ir.model, operation);
-    formValues = initialValues(views, operation, record);
+    formValues = initialValues(views, operation, record, undefined, metas);
   } else {
     for (const name of requiredDrawn) {
       const value = pick(name, fields[name] as FieldDef, "input", ir.model.fields[name]?.example);
@@ -64,9 +65,9 @@ export function buildFormTest(
       else input[name] = value;
     }
     for (const entry of views) {
-      if (fields[entry.name]?.required && widgetMetaByName[entry.widget]?.hidden) unsupported.push(entry.name);
+      if (fields[entry.name]?.required && metas[entry.widget]?.hidden) unsupported.push(entry.name);
     }
-    formValues = { ...initialValues(views, operation), ...input };
+    formValues = { ...initialValues(views, operation, undefined, undefined, metas), ...input };
   }
 
   // A form that sends only what changed has to change something before it sends anything: one plain text field.
@@ -113,7 +114,9 @@ export function buildFormTest(
     drawn
       .filter((entry) => entry.dataSource)
       .map((entry) => {
-        const value = isEdit ? formValues[entry.name] : input[entry.name];
+        const held = isEdit ? formValues[entry.name] : input[entry.name];
+        // A field of several choices offers the first one it holds.
+        const value = Array.isArray(held) ? held[0] : held;
         return [entry.dataSource as string, raw(`async () => [{ value: ${JSON.stringify(String(value ?? "1"))}, label: "Option 1" }]`)];
       }),
   );

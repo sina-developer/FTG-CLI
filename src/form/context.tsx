@@ -7,7 +7,8 @@ import { builtinCells, type CellComponent } from "../table/cells";
 import { builtinTableFeatures } from "../table-features/components";
 import type { RowDetailComponent, TableFeatureComponent } from "../table-features/types";
 import { builtinWidgets } from "../widgets/components";
-import type { Option, Translate, WidgetComponent } from "../widgets/types";
+import { isFixedWidget, metasFor } from "../widgets/metas";
+import type { Option, Translate, WidgetComponent, WidgetMeta } from "../widgets/types";
 import { engineMessages, interpolate } from "./messages";
 
 export type ApiRequest = { method: string; path: string; body?: unknown };
@@ -36,7 +37,10 @@ export type FtgProviderProps = {
   messages?: Record<string, string>;
   useTranslate?: UseTranslate;
   apis?: Record<string, ApiClient>;
-  /** Project widgets by name. A project name never replaces a built-in one. */
+  /**
+   * Project widgets by name. The built-ins of the first releases (text, select, date, …) cannot be
+   * replaced. A built-in added later never takes over a name registered here: yours keeps drawing its fields.
+   */
   widgets?: Record<string, WidgetComponent>;
   dataSources?: Record<string, DataSource>;
   transforms?: TransformRegistry;
@@ -65,6 +69,8 @@ type FtgContextValue = {
   t: Translate;
   apis: Record<string, ApiClient>;
   widgets: Record<string, WidgetComponent>;
+  /** Metadata of the built-in widgets in use: without those whose name the project draws itself. */
+  widgetMeta: Record<string, WidgetMeta>;
   dataSources: Record<string, DataSource>;
   transforms: TransformRegistry;
   cells: Record<string, CellComponent>;
@@ -101,8 +107,14 @@ export function FtgProvider(props: FtgProviderProps) {
 
   // Each registry keeps its identity until its own prop changes, so passing one prop inline
   // (`apis={{ core }}`) does not make everything that reads the others recompute.
-  // Built-ins come last so a project cannot silently change one for every screen.
-  const widgets = useMemo(() => ({ ...props.widgets, ...builtinWidgets }), [props.widgets]);
+  // The original built-ins cannot be replaced, so a project cannot silently change one for every screen.
+  // A built-in added later stands aside for a project widget that already has its name.
+  const widgets = useMemo(() => {
+    const out: Record<string, WidgetComponent> = { ...builtinWidgets };
+    for (const [name, widget] of Object.entries(props.widgets ?? {})) if (!isFixedWidget(name)) out[name] = widget;
+    return out;
+  }, [props.widgets]);
+  const widgetMeta = useMemo(() => metasFor(Object.keys(props.widgets ?? {})), [props.widgets]);
   const transforms = useMemo(() => ({ ...props.transforms, ...builtinTransforms }), [props.transforms]);
   const cells = useMemo(() => ({ ...props.cells, ...builtinCells }), [props.cells]);
   const tableFeatures = useMemo(() => ({ ...props.tableFeatures, ...builtinTableFeatures }), [props.tableFeatures]);
@@ -113,6 +125,7 @@ export function FtgProvider(props: FtgProviderProps) {
       t,
       apis: props.apis ?? {},
       widgets,
+      widgetMeta,
       dataSources: props.dataSources ?? {},
       transforms,
       cells,
@@ -123,7 +136,7 @@ export function FtgProvider(props: FtgProviderProps) {
       permissions: props.permissions,
       navigate: props.navigate ?? ((href: string) => window.location.assign(href)),
     }),
-    [props.ui, locale, t, props.apis, widgets, props.dataSources, transforms, cells, tableFeatures, props.actions, props.rowDetails, props.navigate, props.access, props.permissions],
+    [props.ui, locale, t, props.apis, widgets, widgetMeta, props.dataSources, transforms, cells, tableFeatures, props.actions, props.rowDetails, props.navigate, props.access, props.permissions],
   );
 
   return <FtgContext.Provider value={value}>{props.children}</FtgContext.Provider>;

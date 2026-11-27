@@ -27,7 +27,7 @@ describe("widget registry", () => {
   });
 
   it("keeps the built-in transforms that released schemas reference", () => {
-    expect(Object.keys(builtinTransforms)).toEqual(expect.arrayContaining(["copy", "nestedId", "emptyToNull", "moneyUnits", "normalizeDigits", "normalizeText", "datetimeUtc"]));
+    expect(Object.keys(builtinTransforms)).toEqual(expect.arrayContaining(["copy", "nestedId", "nestedIds", "emptyToNull", "moneyUnits", "scale", "items", "normalizeDigits", "normalizeText", "datetimeUtc"]));
   });
 
   it("uses only UI contract primitives, with sketches that fit a preview cell", () => {

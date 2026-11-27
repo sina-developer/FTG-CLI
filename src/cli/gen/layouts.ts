@@ -1,5 +1,5 @@
 import type { FieldDef, FieldView, FormDef, SectionView } from "../../core/types";
-import { widgetMetaByName } from "../../widgets/metas";
+import { projectMetas } from "../project/widgets";
 
 /**
  * A layout preset only arranges the View: how many columns, and whether the fields are
@@ -38,11 +38,12 @@ export function arrange(
   prefix: string,
 ): { sections: SectionView[]; messages: Record<string, string> } {
   const messages: Record<string, string> = {};
+  const metas = projectMetas();
   const sized = views.map((view) =>
-    // Multi-line inputs and grids of lines take the full row.
-    (view.widget === "textarea" || view.widget === "line-items") && preset.columns > 1 ? { ...view, span: preset.columns } : view,
+    // Multi-line inputs, grids of lines and lists of cards take the full row.
+    metas[view.widget]?.wide && preset.columns > 1 ? { ...view, span: preset.columns } : view,
   );
-  const drawn = (view: FieldView) => !widgetMetaByName[view.widget]?.hidden;
+  const drawn = (view: FieldView) => !metas[view.widget]?.hidden;
   const main = sized.filter((view) => !drawn(view) || fields[view.name]?.required);
   const details = sized.filter((view) => drawn(view) && !fields[view.name]?.required);
 

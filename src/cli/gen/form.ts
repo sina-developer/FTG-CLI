@@ -32,6 +32,9 @@ export type FormView = {
   messages: Record<string, string>;
 };
 
+/** The values of an enum, or of a list of one. */
+const enumValues = (field: FieldDef): string[] | undefined => (field.type === "enum" ? field.values : field.type === "array" && field.items?.type === "enum" ? field.items.values : undefined);
+
 const QUANTITY = /^(quantity|qty|count|units|hours)$/i;
 const UNIT_PRICE = /^(unit_?price|price|rate|unit_?cost|cost)$/i;
 const LINE_AMOUNT = /^(amount|total|line_?total|sub_?total)$/i;
@@ -41,22 +44,25 @@ const isNumber = (field: FieldDef | undefined) => field?.type === "integer" || f
  * The columns of a list of lines: one per field of a line, with the widget each would get in a
  * form. A quantity and a unit price get a line total worked out from them, and a grand total under it.
  */
-export function lineColumns(resource: string, name: string, fields: Record<string, FieldDef>, say: (key: string, text: string) => void): LineColumnView[] {
+export function lineColumns(resource: string, name: string, fields: Record<string, FieldDef>, say: (key: string, text: string) => void, prefer?: Record<string, string>): LineColumnView[] {
   const columns: LineColumnView[] = Object.entries(fields).map(([sub, field]) => {
-    const widget = pickWidget(field, sub);
+    const widget = pickWidget(field, sub, undefined, prefer);
     const key = `${resource}.field.${name}.${sub}`;
     const label = humanize(sub.replace(/Id$/, "") || sub);
     const column: LineColumnView = { name: sub, widget: widget.name, label: { key, default: label } };
     if (widget.hidden) return column;
     say(key, label);
-    if (field.type === "enum" && field.values) {
-      column.choices = field.values.map((value) => {
+    const values = enumValues(field);
+    if (values) {
+      column.choices = values.map((value) => {
         const choiceKey = `${resource}.enum.${name}.${sub}.${value}`;
         say(choiceKey, humanize(value));
         return { value, label: { key: choiceKey, default: humanize(value) } };
       });
     }
     if (field.relation) column.dataSource = `${field.relation.readField}.options`;
+    const options = widget.options?.(sub, field);
+    if (options) column.options = options;
     return column;
   });
   const quantity = Object.keys(fields).find((sub) => QUANTITY.test(sub) && isNumber(fields[sub]));
@@ -87,15 +93,16 @@ export function buildFormView(ir: ResourceIR, operationId: string, preset: Layou
   const hints = ir.hints[operationId] ?? {};
 
   const views: FieldView[] = Object.entries(operation.write.fields).map(([name, field]) => {
-    const widget = pickWidget(field, name);
+    const widget = pickWidget(field, name, undefined, ir.defaultWidgets);
     const labelKey = `${ir.resource}.field.${name}`;
     const label = hints[name]?.title ?? humanize(name);
     const view: FieldView = { name, widget: widget.name, label: { key: labelKey, default: label } };
     if (widget.hidden) return view;
     messages[labelKey] = label;
 
-    if (field.type === "enum" && field.values) {
-      view.choices = field.values.map((value) => {
+    const values = enumValues(field);
+    if (values) {
+      view.choices = values.map((value) => {
         const key = `${ir.resource}.enum.${name}.${value}`;
         const text = hints[name]?.enumLabels?.[value] ?? humanize(value);
         messages[key] = text;
@@ -104,11 +111,23 @@ export function buildFormView(ir: ResourceIR, operationId: string, preset: Layou
     }
     // Options of a relation come from a data source the project registers by this name.
     if (field.relation) view.dataSource = `${field.relation.readField}.options`;
-    if (widget.name === "line-items") {
-      view.columns = lineColumns(ir.resource, name, field.items?.fields ?? {}, (key, text) => {
-        messages[key] = text;
-      });
+    // A list of objects is described field by field, whether it is drawn as a grid or as cards.
+    if (field.type === "array" && field.items?.type === "object" && (widget.name === "line-items" || widget.name === "repeater")) {
+      view.columns = lineColumns(
+        ir.resource,
+        name,
+        field.items.fields ?? {},
+        (key, text) => {
+          messages[key] = text;
+        },
+        ir.defaultWidgets,
+      );
     }
+    const options = widget.options?.(name, field);
+    if (options) view.options = options;
+    // The spec says whose value decides this field's choices (`x-depends-on`).
+    const parents = (hints[name]?.dependsOn ?? []).filter((parent) => parent !== name && parent in operation.write.fields);
+    if (parents.length > 0) view.dependsOn = parents;
     return view;
   });
 

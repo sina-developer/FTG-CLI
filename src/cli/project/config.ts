@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { setProjectWidgets } from "./widgets";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
@@ -112,6 +113,8 @@ export async function loadConfig(projectRoot: string): Promise<LoadedConfig> {
       file: CONFIG_FILE,
     });
   }
+  // From here on the CLI sees the built-in widgets as this project does.
+  setProjectWidgets(config.registry?.widgets);
   // A config without path templates gets the default feature/entity layout.
   config.paths = { ...DEFAULT_PATHS, ...config.paths };
   return {

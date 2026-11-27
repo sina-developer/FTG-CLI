@@ -1,3 +1,4 @@
+import { freshEmpty } from "../../core/form-values";
 import type { FieldDef, LineColumnView } from "../../core/types";
 import { decodeMessage } from "../../core/zod";
 import { widgetMetaByName } from "../metas";
@@ -19,9 +20,10 @@ function defaultColumns(fields: Record<string, FieldDef>): LineColumnView[] {
 export function Widget(props: WidgetProps) {
   const { ui, t, view, field, locale, disabled } = props;
   const fields = field.items?.fields ?? {};
+  const metas = props.registry?.metas ?? widgetMetaByName;
   const all = view.columns ?? defaultColumns(fields);
   // A hidden column (a line's own ID, say) stays in the line and is sent with it; it is just not drawn.
-  const columns = all.filter((column) => !widgetMetaByName[column.widget]?.hidden);
+  const columns = all.filter((column) => !metas[column.widget]?.hidden);
   const lines = Array.isArray(props.value) ? (props.value as Line[]) : [];
   const errors = Array.isArray(props.errors) ? (props.errors as (Record<string, CellError> | undefined)[]) : [];
   const options = useColumnOptions(columns, fields, props.registry?.dataSources, t);
@@ -31,8 +33,7 @@ export function Widget(props: WidgetProps) {
     const line: Line = {};
     for (const column of all) {
       if (column.compute) continue;
-      const empty = widgetMetaByName[column.widget]?.empty ?? "";
-      line[column.name] = Array.isArray(empty) ? [...empty] : empty;
+      line[column.name] = freshEmpty(metas[column.widget]?.empty ?? "");
     }
     return withComputed(all, fields, line);
   };
@@ -99,7 +100,7 @@ export function Widget(props: WidgetProps) {
                       name={`${props.name}.${index}.${column.name}`}
                       field={fields[column.name] ?? { type: "string", required: false }}
                       view={column}
-                      value={line[column.name] ?? widgetMetaByName[column.widget]?.empty ?? ""}
+                      value={line[column.name] ?? metas[column.widget]?.empty ?? ""}
                       onChange={(value) => change(index, column.name, value)}
                       // Leaving one cell does not check the whole list: errors show on submit, then follow what is typed.
                       onBlur={() => undefined}

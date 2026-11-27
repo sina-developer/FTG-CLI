@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { FieldDef, FieldView, Message, TransformStep } from "../core/types";
+import type { FieldDef, FieldType, FieldView, Message, TransformStep } from "../core/types";
 import type { FtgUiContract, FtgUiPrimitive } from "../core/ui-contract";
 
 /**
@@ -23,16 +23,31 @@ export type WidgetMeta = {
    */
   match: (field: FieldDef, name: string) => number;
   /** Value of an untouched field in form state. */
-  empty: string | number | boolean | null | unknown[];
+  empty: string | number | boolean | null | unknown[] | Record<string, unknown>;
   /** One-line terminal sketch of the input, used by the layout previews. */
   sketch: string;
+  /** Takes the full row in a layout with more than one column (a grid of lines, a list of cards). */
+  wide?: boolean;
+  /**
+   * The kinds of field this widget can hold. `ftg validate` reports a form that puts it on any
+   * other kind (a multi-select on a text field). Leave out for a widget that takes anything.
+   */
+  types?: FieldType[];
+  /** Keys of `options` in the view the widget cannot work without (the mask of a masked input). */
+  requires?: string[];
+  /** The `options` a newly generated view of this widget starts with, worked out from the field. */
+  options?: (name: string, field: FieldDef) => Record<string, unknown> | undefined;
   /** Not drawn (still part of form state and the payload). */
   hidden?: boolean;
   /** Extra transform steps for a field using this widget, on top of the generator's defaults. */
   transforms?: (name: string, field: FieldDef) => { toForm?: TransformStep[]; toWrite?: TransformStep[] };
 };
 
-export type Option = { value: string; label: string };
+/**
+ * One choice of a select-like field. `parent` is the value of the option it sits under, for a
+ * widget that shows a hierarchy (`tree-select`); other widgets ignore it.
+ */
+export type Option = { value: string; label: string; parent?: string };
 
 export type Translate = (message: Message | string, params?: Record<string, unknown>) => string;
 
@@ -63,7 +78,12 @@ export type WidgetProps = {
    */
   errors?: unknown;
   /** The widgets and data sources of the provider, for a widget that draws other widgets inside itself. */
-  registry?: { widgets: Record<string, WidgetComponent>; dataSources: Record<string, OptionLoader> };
+  registry?: {
+    widgets: Record<string, WidgetComponent>;
+    dataSources: Record<string, OptionLoader>;
+    /** The built-in metas this project sees: without the ones whose name the project draws itself. */
+    metas?: Record<string, WidgetMeta>;
+  };
 };
 
 export type WidgetComponent = ComponentType<WidgetProps>;

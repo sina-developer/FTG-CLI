@@ -2,7 +2,7 @@ import { initialValues } from "../../core/form-values";
 import type { TableDef } from "../../core/table-types";
 import type { FormDef } from "../../core/types";
 import { PACKAGE_NAME } from "../../core/version";
-import { widgetMetaByName } from "../../widgets/metas";
+import { projectMetas } from "../project/widgets";
 import { buildRecord } from "../gen/fixtures";
 
 /** Module ids the preview server answers itself. Nothing is written into the project. */
@@ -42,10 +42,11 @@ export type PreviewFixtures = {
 export function buildFixtures(form: FormDef): PreviewFixtures {
   const operation = form.operation;
   const views = form.sections.flatMap((section) => section.fields);
-  const drawn = views.filter((view) => !widgetMetaByName[view.widget]?.hidden);
+  const metas = projectMetas();
+  const drawn = views.filter((view) => !metas[view.widget]?.hidden);
   const isEdit = operation.kind !== "create";
   const record = isEdit ? buildRecord(form.model, operation) : undefined;
-  const values = initialValues(views, operation, record);
+  const values = initialValues(views, operation, record, undefined, metas);
   const dataSources: PreviewFixtures["dataSources"] = {};
   for (const view of drawn) {
     if (!view.dataSource) continue;

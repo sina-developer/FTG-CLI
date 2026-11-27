@@ -85,6 +85,10 @@ function baseSchema(field: FieldDef): z.ZodType {
         .refine((v) => values.includes(v), field.required ? errorKeys.required : errorKeys.enum);
     }
     case "object":
+      // A map: any keys, every value of one kind.
+      if (field.additional && Object.keys(field.fields ?? {}).length === 0) {
+        return z.record(z.string(), fieldToZod({ ...field.additional, required: true }), required);
+      }
       return shapeToZod({ fields: field.fields ?? {} });
     case "array": {
       let a = z.array(field.items ? fieldToZod({ ...field.items, required: true }) : z.unknown(), required);

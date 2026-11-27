@@ -1,5 +1,5 @@
 import type { FieldDef, SectionView } from "../../core/types";
-import { widgetMetaByName } from "../../widgets/metas";
+import { projectMetas } from "../project/widgets";
 import type { FormView } from "./form";
 
 const CELL = 26;
@@ -12,14 +12,14 @@ function pad(text: string, width: number): string {
 
 function grid(section: SectionView, fields: Record<string, FieldDef>, columns: number): string[] {
   const lines: string[] = [];
-  const drawn = section.fields.filter((view) => !widgetMetaByName[view.widget]?.hidden);
+  const drawn = section.fields.filter((view) => !projectMetas()[view.widget]?.hidden);
   let row: typeof drawn = [];
   let used = 0;
 
   const flush = () => {
     if (row.length === 0) return;
     lines.push(row.map((view) => pad(`${view.label.default}${fields[view.name]?.required ? " *" : ""}`, CELL)).join(""));
-    lines.push(row.map((view) => pad(widgetMetaByName[view.widget]?.sketch ?? "[ … ]", CELL)).join(""));
+    lines.push(row.map((view) => pad(projectMetas()[view.widget]?.sketch ?? "[ … ]", CELL)).join(""));
     lines.push("");
     row = [];
     used = 0;

@@ -23,7 +23,6 @@ import { SCHEMA_FORMAT } from "../core/version";
 import { useFtg } from "../form/context";
 import { useGuard, type Guard } from "../form/guard";
 import { buildPayload, defaultValidationErrors, mapServerErrors } from "../form/submit";
-import { widgetMetaByName } from "../widgets/metas";
 import { useColumnOptions } from "../widgets/options";
 import { tableFeatureMetaByName } from "../table-features/metas";
 import type { TableFeatureSlot, TableRuntime } from "../table-features/types";
@@ -156,7 +155,7 @@ type RowDraft = {
 };
 
 function TableView({ table, params, className, state, setState, access, can }: GuardedProps & { state: TableQueryState; setState: SetTableState }) {
-  const { ui: baseUi, t, apis, cells, tableFeatures: featureComponents, actions, rowDetails, navigate, locale, widgets, dataSources, transforms } = useFtg();
+  const { ui: baseUi, t, apis, cells, tableFeatures: featureComponents, actions, rowDetails, navigate, locale, widgets, widgetMeta, dataSources, transforms } = useFtg();
   const missing = tablePrimitives.filter((name) => !baseUi[name]);
   if (missing.length > 0) {
     throw new Error(`ftg: tables need these components in ftg.ui.ts: ${missing.join(", ")}. Run \`ftg generate table\` again, or add them to the \`ui\` object by hand.`);
@@ -451,14 +450,14 @@ function TableView({ table, params, className, state, setState, access, can }: G
   const [batchSaving, setBatchSaving] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const editOptions = useColumnOptions(editViews, editFields, dataSources, t, editing !== null || batchOn);
-  const registry = useMemo(() => ({ widgets, dataSources }), [widgets, dataSources]);
+  const registry = useMemo(() => ({ widgets, dataSources, metas: widgetMeta }), [widgets, dataSources, widgetMeta]);
   /** The request field a column edits: the one of the same name, or the ID behind a reference it shows. */
   const editViewByColumn = useMemo(() => {
     const map = new Map<string, FieldView>();
     for (const column of table.columns) {
       const root = fieldOf(column);
       const view = editViews.find((entry) => (entry.name === column.name && !column.path) || editFields[entry.name]?.relation?.readField === root) ?? editViews.find((entry) => entry.name === root && !editFields[entry.name]?.relation);
-      if (view && !widgetMetaByName[view.widget]?.hidden) map.set(column.name, view);
+      if (view && !widgetMeta[view.widget]?.hidden) map.set(column.name, view);
     }
     return map;
   }, [table.columns, editViews, editFields]);
@@ -466,7 +465,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
     if (!edit) return;
     const locked = new Set(editViews.filter((view) => fieldDecision(access, view.name, "edit", can, original) !== "enabled").map((view) => view.name));
     setNotice(undefined);
-    setEditing({ id, original, values: initialValues(editViews, edit.operation, original, transforms), errors: {}, saving: false, locked });
+    setEditing({ id, original, values: initialValues(editViews, edit.operation, original, transforms, widgetMeta), errors: {}, saving: false, locked });
   };
   /** A row as it is before anyone typed: its form values, and what this user may not change. */
   const untouched = useMemo(() => new WeakMap<Row, RowDraft | null>(), [edit, access, can, transforms]);
@@ -481,7 +480,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
           : {
               id,
               original,
-              values: initialValues(editViews, edit.operation, original, transforms),
+              values: initialValues(editViews, edit.operation, original, transforms, widgetMeta),
               errors: {},
               saving: false,
               locked: new Set(editViews.filter((view) => fieldDecision(access, view.name, "edit", can, original) !== "enabled").map((view) => view.name)),

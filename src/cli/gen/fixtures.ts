@@ -31,6 +31,8 @@ function candidates(name: string, field: FieldDef, mode: "input" | "wire", examp
       break;
     case "integer":
     case "number":
+      // A length of time is typed as hours and minutes: a whole minute survives the trip in any unit.
+      if (/duration/i.test(name)) list.push(60, 3600);
       list.push(...[field.minimum, 1, 0, field.maximum].filter((value) => value !== undefined));
       break;
     case "string": {
@@ -38,6 +40,12 @@ function candidates(name: string, field: FieldDef, mode: "input" | "wire", examp
       if (field.format === "uri") list.push("https://example.com");
       if (field.format === "uuid") list.push(UUID);
       if (field.format === "password") list.push("Str0ng-Passw0rd");
+      if (field.format === "time" || field.format === "partial-time") list.push("10:30");
+      if (field.format === "duration") list.push("PT1H30M");
+      if (field.format === "month" || field.format === "year-month") list.push("2026-01");
+      if (field.format === "color" || /colou?r$/i.test(name)) list.push("#3366cc");
+      if (/^slug$|Slug$/.test(name)) list.push("sample-text", "sample");
+      if (/otp|verification_?code|one_?time/i.test(name)) list.push("123456", "1234", "12345678", "12345");
       if (/phone|mobile|tel$/i.test(name)) list.push("+989121234567", "09121234567", "1234567890");
       const generic = ["Sample", "Sample text", "A", "1", "12345", "ABC-123", "a".repeat(field.minLength ?? 1)];
       list.push(...generic, ...generic.map((value) => value.slice(0, field.maxLength ?? value.length)));
@@ -46,6 +54,17 @@ function candidates(name: string, field: FieldDef, mode: "input" | "wire", examp
     case "array": {
       // A list of lines: as many as the API asks for, each with its required fields filled in
       // and the others as an untouched input leaves them.
+      if (field.items && field.items.type !== "object") {
+        // A list of plain values: as many as the API asks for, and no two the same (a list of choices holds each once).
+        const wanted = Math.max(1, field.minItems ?? 1);
+        if (field.items.type === "enum") {
+          if ((field.items.values?.length ?? 0) >= wanted) list.push((field.items.values ?? []).slice(0, wanted));
+        } else if (wanted === 1) {
+          const item = pick(name, { ...field.items, required: true }, mode);
+          if (item !== undefined) list.push([item]);
+        }
+        break;
+      }
       if (field.items?.type !== "object") break;
       const line: Record<string, unknown> = {};
       for (const [sub, subField] of Object.entries(field.items.fields ?? {})) {
@@ -54,6 +73,13 @@ function candidates(name: string, field: FieldDef, mode: "input" | "wire", examp
         if (value !== undefined) line[sub] = value;
       }
       list.push(Array.from({ length: Math.max(1, field.minItems ?? 1) }, () => ({ ...line })));
+      break;
+    }
+    case "object": {
+      // A map: one pair is enough to show it travels.
+      if (!field.additional || Object.keys(field.fields ?? {}).length > 0) break;
+      const value = pick("value", { ...field.additional, required: true }, mode);
+      if (value !== undefined) list.push({ sample: value });
       break;
     }
     default:
@@ -90,6 +116,8 @@ export function buildRecord(model: ModelDef, operation: OperationDef): Record<st
       }
       return inner;
     }
+    // A list of plain values (tags, chosen options): one the write shape accepts.
+    if (read.type === "array" && read.items?.type !== "object") return pick(name, write?.type === "array" ? write : read, "wire") ?? [];
     if (read.type === "array") {
       // The lines the write shape insists on, as the API would return them.
       const lines = write?.type === "array" && write.items?.type === "object" && read.items?.type === "object" ? Math.max(write.minItems ?? 0, 0) : 0;
@@ -111,6 +139,13 @@ export function buildRecord(model: ModelDef, operation: OperationDef): Record<st
   // A relation's ID must be one the write shape accepts.
   for (const [name, write] of Object.entries(operation.write.fields)) {
     if (!write.relation) continue;
+    if (write.relation.many) {
+      // A list of IDs is read back as a list of references.
+      const ids = pick(name, write, "wire");
+      const relation = write.relation;
+      record[relation.readField] = (Array.isArray(ids) ? ids : []).map((id) => ({ [relation.idKey]: id, ...(relation.labelKey ? { [relation.labelKey]: "Sample" } : {}) }));
+      continue;
+    }
     const related = (record[write.relation.readField] ??= {}) as Record<string, unknown>;
     related[write.relation.idKey] = pick(name, write, "wire");
     if (write.relation.labelKey) related[write.relation.labelKey] ??= "Sample";

@@ -1,0 +1,220 @@
+openapi: 3.1.0
+info:
+  title: Events API
+  version: 1.0.0
+  description: >
+    A small example for the input types beyond text, numbers and dates: lists of choices, free
+    tags, lists of related IDs, a map of labels, times, months, durations, percentages, a rating,
+    a colour, a web address, a slug, and a city whose choices depend on the country.
+servers:
+  - url: /api
+paths:
+  /workshops:
+    get:
+      operationId: listWorkshops
+      tags: [Workshop]
+      summary: Workshops, a page at a time
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: One page of workshops
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkshopPage' }
+    post:
+      operationId: createWorkshop
+      tags: [Workshop]
+      summary: Create a workshop
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkshopWrite' }
+      responses:
+        "201":
+          description: The created workshop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workshop' }
+        "422": { $ref: '#/components/responses/ValidationError' }
+  /workshops/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getWorkshop
+      tags: [Workshop]
+      responses:
+        "200":
+          description: One workshop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workshop' }
+    put:
+      operationId: updateWorkshop
+      tags: [Workshop]
+      summary: Replace a workshop
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkshopWrite' }
+      responses:
+        "200":
+          description: The saved workshop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workshop' }
+        "422": { $ref: '#/components/responses/ValidationError' }
+components:
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
+  schemas:
+    Channel:
+      type: string
+      enum: [email, sms, push]
+      x-enum-labels: { email: Email, sms: Text message, push: App notification }
+    Topic:
+      type: string
+      enum: [design, engineering, product, marketing, sales, finance, operations]
+    Level:
+      type: string
+      enum: [beginner, intermediate, advanced]
+    ContactRole:
+      type: string
+      enum: [host, speaker, guest]
+    Reference:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    Speaker:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    Contact:
+      type: object
+      required: [name, role]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        email: { type: string, format: email }
+        phone: { type: string, maxLength: 20 }
+        role: { $ref: '#/components/schemas/ContactRole' }
+    Workshop:
+      type: object
+      required: [id, title, eventDate, level, capacity, accessCode, category, slug, startTime, durationMinutes, channels, topics, keywords, speakers, labels, country, city, contacts]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        title: { type: string, example: Design systems in practice }
+        eventDate: { type: string, format: date }
+        level: { $ref: '#/components/schemas/Level' }
+        capacity: { type: integer, minimum: 1, maximum: 500 }
+        accessCode: { type: string, example: WORK2026 }
+        category: { $ref: '#/components/schemas/Reference' }
+        slug: { type: string }
+        website: { type: string, format: uri }
+        color: { type: string, maxLength: 7, pattern: '^#[0-9a-fA-F]{6}$' }
+        startTime: { type: string, format: time }
+        billingMonth: { type: string, format: month }
+        durationMinutes: { type: integer, minimum: 0 }
+        leadTime: { type: string, format: duration }
+        discountPercent: { type: number, minimum: 0, maximum: 100 }
+        depositPercent: { type: number, minimum: 0, maximum: 1 }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        channels:
+          type: array
+          items: { $ref: '#/components/schemas/Channel' }
+        topics:
+          type: array
+          items: { $ref: '#/components/schemas/Topic' }
+        keywords:
+          type: array
+          items: { type: string }
+        speakers:
+          type: array
+          items: { $ref: '#/components/schemas/Speaker' }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+        country: { $ref: '#/components/schemas/Reference' }
+        city: { $ref: '#/components/schemas/Reference' }
+        contacts:
+          type: array
+          items: { $ref: '#/components/schemas/Contact' }
+    WorkshopWrite:
+      type: object
+      required: [title, eventDate, level, capacity, accessCode, categoryId, slug, website, color, startTime, billingMonth, durationMinutes, leadTime, discountPercent, depositPercent, rating, channels, topics, keywords, speakerIds, labels, countryId, cityId, contacts]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120, example: Design systems in practice }
+        eventDate: { type: string, format: date }
+        level: { $ref: '#/components/schemas/Level' }
+        capacity: { type: integer, minimum: 1, maximum: 500 }
+        accessCode: { type: string, pattern: '^[A-Za-z]{4}[0-9]{4}$', example: WORK2026 }
+        categoryId: { type: string, format: uuid }
+        slug: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' }
+        website: { type: string, format: uri }
+        color: { type: string, maxLength: 7, pattern: '^#[0-9a-fA-F]{6}$' }
+        startTime: { type: string, format: time }
+        billingMonth: { type: string, format: month }
+        durationMinutes: { type: integer, minimum: 0 }
+        leadTime: { type: string, format: duration }
+        discountPercent: { type: number, minimum: 0, maximum: 100 }
+        depositPercent: { type: number, minimum: 0, maximum: 1, example: 0.25 }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        channels:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Channel' }
+        topics:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items: { $ref: '#/components/schemas/Topic' }
+        keywords:
+          type: array
+          minItems: 1
+          items: { type: string, maxLength: 30 }
+        speakerIds:
+          type: array
+          minItems: 1
+          items: { type: integer }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+        countryId: { type: string, format: uuid }
+        cityId:
+          type: string
+          format: uuid
+          x-depends-on: [countryId]
+        contacts:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Contact' }
+    WorkshopPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Workshop' }
+        total: { type: integer }
+    ValidationError:
+      type: object
+      properties:
+        message: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+              code: { type: string }

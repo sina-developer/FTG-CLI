@@ -1,6 +1,6 @@
 import type { FieldDef, ModelDef, OperationDef, OperationKind, Shape, TransformStep } from "../../core/types";
 import { SCHEMA_FORMAT } from "../../core/version";
-import { widgetMetas } from "../../widgets/metas";
+import { projectMetaList } from "../project/widgets";
 import type { WidgetMeta } from "../../widgets/types";
 import { CliError } from "../util/output";
 import { camel } from "../util/paths";
@@ -66,7 +66,13 @@ export function listOperations(spec: LoadedSpec): OperationInfo[] {
 }
 
 /** Presentation facts read from the spec. They belong to the View, so they stay out of the Model. */
-export type FieldHints = { title?: string; description?: string; enumLabels?: Record<string, string> };
+export type FieldHints = {
+  title?: string;
+  description?: string;
+  enumLabels?: Record<string, string>;
+  /** `x-depends-on`: fields whose value decides this field's choices (a city depends on its country). */
+  dependsOn?: string[];
+};
 
 type Converted = { def: FieldDef; hints: FieldHints };
 
@@ -134,6 +140,11 @@ function finish(doc: Json, node: Json, name: string | undefined, required: boole
   } else if (rawType === "object") {
     def.type = "object";
     if (depth < 4) def.fields = shapeFields(doc, node, depth + 1).fields;
+    // An object with free keys (a map): `additionalProperties` says what each value is.
+    const extra = node.additionalProperties;
+    if (extra !== undefined && extra !== false && Object.keys(def.fields ?? {}).length === 0 && depth < 4) {
+      def.additional = extra === true ? { type: "string", required: true } : convert(doc, extra, true, depth + 1).def;
+    }
   }
 
   for (const key of ["minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems"] as const) {
@@ -158,6 +169,12 @@ function finish(doc: Json, node: Json, name: string | undefined, required: boole
   if (typeof node.description === "string") hints.description = node.description;
   const labels = node["x-enum-labels"];
   if (labels && typeof labels === "object") hints.enumLabels = labels as Record<string, string>;
+  // A list of an enum carries the labels on its items.
+  const itemLabels = def.type === "array" && node.items ? deref(doc, node.items).node["x-enum-labels"] : undefined;
+  if (!hints.enumLabels && itemLabels && typeof itemLabels === "object") hints.enumLabels = itemLabels as Record<string, string>;
+  const dependsOn = node["x-depends-on"];
+  const parents = (Array.isArray(dependsOn) ? dependsOn : typeof dependsOn === "string" ? [dependsOn] : []).filter((entry): entry is string => typeof entry === "string" && entry !== "");
+  if (parents.length > 0) hints.dependsOn = parents;
   return { def, hints };
 }
 
@@ -203,8 +220,12 @@ export function successResponse(doc: Json, op: Json): unknown {
   return status ? jsonSchemaOf(doc, responses[status]) : undefined;
 }
 
-/** Picks the default widget for a field: the highest `match` score, the first one on a tie. */
-export function pickWidget(field: FieldDef, name: string, metas: WidgetMeta[] = widgetMetas): WidgetMeta {
+/**
+ * Picks the default widget for a field: the highest `match` score, the first one on a tie.
+ * `prefer` is the project's `defaultWidgets`: the widget picked is swapped for the one named there,
+ * as long as that one can hold the field.
+ */
+export function pickWidget(field: FieldDef, name: string, metas: WidgetMeta[] = projectMetaList(), prefer?: Record<string, string>): WidgetMeta {
   let best: WidgetMeta | undefined;
   let bestScore = 0;
   for (const meta of metas) {
@@ -215,6 +236,13 @@ export function pickWidget(field: FieldDef, name: string, metas: WidgetMeta[] = 
     }
   }
   if (!best) throw new Error(`No widget matches field "${name}" (${field.type}).`);
+  const swapped = prefer?.[best.name];
+  if (swapped && swapped !== best.name) {
+    const meta = metas.find((entry) => entry.name === swapped);
+    if (meta) return meta.types && !meta.types.includes(field.type) ? best : meta;
+    // A widget of the project: it stands in for the one it replaces, with the same empty value and transforms.
+    return { ...best, name: swapped };
+  }
   return best;
 }
 
@@ -233,10 +261,13 @@ export type ResourceIR = {
   warnings: Diagnostic[];
   /** Write fields with no source in the read shape, per operation. A transform must be written by hand. */
   unpaired: Record<string, string[]>;
+  /** The project's `defaultWidgets`, so every part of a generation picks the same widget for a field. */
+  defaultWidgets?: Record<string, string>;
 };
 
 /** Builds the Model of one entity and the API contract of each chosen operation. Deterministic: same spec, same output. */
-export function buildResource(spec: LoadedSpec, tag: string, operationIds: string[], api: string): ResourceIR {
+export function buildResource(spec: LoadedSpec, tag: string, operationIds: string[], api: string, options: { defaultWidgets?: Record<string, string> } = {}): ResourceIR {
+  const prefer = options.defaultWidgets;
   const doc = spec.doc;
   const all = operationsOf(doc);
   const resource = camel(tag);
@@ -348,13 +379,23 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
         };
       }
 
-      const widget = pickWidget(field, name);
+      // `<name>Ids` in the write shape pairs with a list of references in the read shape (`roleIds` with `roles`).
+      if (!field.relation && field.type === "array" && /Ids$/.test(name) && field.items && field.items.type !== "object") {
+        const base = name.slice(0, -3);
+        const listName = [`${base}s`, base.endsWith("y") ? `${base.slice(0, -1)}ies` : "", `${base}es`, base].find((candidate) => candidate !== "" && readFields[candidate]?.type === "array" && readFields[candidate]?.items?.type === "object" && readFields[candidate]?.items?.fields?.id);
+        const item = listName ? readFields[listName]?.items?.fields : undefined;
+        if (listName && item) {
+          field.relation = { readField: listName, idKey: "id", ...(item.name ? { labelKey: "name" } : item.title ? { labelKey: "title" } : {}), many: true };
+        }
+      }
+
+      const widget = pickWidget(field, name, undefined, prefer);
       const extra = widget.transforms?.(name, field) ?? {};
       if (widget.hidden) carried.push(name);
 
       if (kind !== "create") {
         if (field.relation) {
-          toForm.push({ kind: "nestedId", field: name, from: field.relation.readField, idKey: field.relation.idKey });
+          toForm.push({ kind: field.relation.many ? "nestedIds" : "nestedId", field: name, from: field.relation.readField, idKey: field.relation.idKey });
         } else if (name in readFields) {
           toForm.push({ kind: "copy", field: name });
         } else {
@@ -375,7 +416,7 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
           if (subRelation && subRelated?.type === "object" && subRelated.fields?.id) {
             subField.relation = { readField: subRelation, idKey: "id", ...(subRelated.fields.name ? { labelKey: "name" } : subRelated.fields.title ? { labelKey: "title" } : {}) };
           }
-          const subExtra = pickWidget(subField, sub).transforms?.(sub, subField) ?? {};
+          const subExtra = pickWidget(subField, sub, undefined, prefer).transforms?.(sub, subField) ?? {};
           if (kind !== "create") {
             if (subField.relation) lineToForm.push({ kind: "nestedId", field: sub, from: subField.relation.readField, idKey: subField.relation.idKey });
             else if (sub in lineRead) lineToForm.push({ kind: "copy", field: sub });
@@ -442,5 +483,6 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
     hints,
     warnings,
     unpaired,
+    ...(prefer && Object.keys(prefer).length > 0 ? { defaultWidgets: prefer } : {}),
   };
 }

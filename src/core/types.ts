@@ -39,9 +39,18 @@ export type FieldDef = {
   /** Money hint (`x-money`). `exponent` is the number of minor-unit digits. */
   money?: { unit: "minor" | "major"; currency?: string; currencyField?: string; exponent: number };
   /** Set on `<name>Id` write fields paired with a `<name>` reference in the read shape. */
-  relation?: { readField: string; idKey: string; labelKey?: string; schema?: string };
+  relation?: {
+    readField: string;
+    idKey: string;
+    labelKey?: string;
+    schema?: string;
+    /** A list of IDs (`roleIds`) paired with a list of references (`roles`) in the read shape. */
+    many?: boolean;
+  };
   /** Fields of an object. */
   fields?: Record<string, FieldDef>;
+  /** For an object with free keys (a map, `additionalProperties` in the spec): what each value is. */
+  additional?: FieldDef;
   /** Element of an array. */
   items?: FieldDef;
   example?: unknown;
@@ -236,6 +245,12 @@ export type FtgConfig = {
   defaultApi: string;
   /** Import path of the UI kit's components, as used inside the project (shadcn: "@/components/ui"). */
   ui: { kit: "shadcn" | "custom"; importPath: string };
+  /**
+   * Replaces the input type the generator picks: wherever it would write the widget named on the
+   * left, it writes the one on the right. `{ date: "jalali-date" }` gives every date field a
+   * Persian calendar. Only newly generated forms are affected.
+   */
+  defaultWidgets?: Record<string, string>;
   /** Names registered by the project in `<root>/registry`. Lets `ftg validate` check references. */
   registry?: {
     widgets?: string[];

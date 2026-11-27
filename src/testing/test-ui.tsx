@@ -5,8 +5,9 @@ type SelectState = {
   value?: string;
   onValueChange?: (value: string) => void;
   disabled?: boolean;
-  items: { value: string; label: ReactNode }[];
-  register: (value: string, label: ReactNode) => void;
+  items: { value: string; label: ReactNode; disabled?: boolean }[];
+  register: (value: string, label: ReactNode, disabled?: boolean) => void;
+  unregister: (value: string) => void;
 };
 const SelectContext = createContext<SelectState | null>(null);
 const RadioContext = createContext<{ value?: string; onValueChange?: (value: string) => void }>({});
@@ -27,9 +28,11 @@ export const testUi: FtgUiContract = {
   ),
   Select: ({ children, ...props }) => {
     const [items, setItems] = useState<SelectState["items"]>([]);
-    const register = (value: string, label: ReactNode) =>
-      setItems((current) => (current.some((item) => item.value === value) ? current : [...current, { value, label }]));
-    return <SelectContext.Provider value={{ ...props, items, register }}>{children}</SelectContext.Provider>;
+    const register = (value: string, label: ReactNode, disabled?: boolean) =>
+      setItems((current) => (current.some((item) => item.value === value) ? current : [...current, { value, label, disabled }]));
+    // An item that is no longer drawn is no longer a choice.
+    const unregister = (value: string) => setItems((current) => current.filter((item) => item.value !== value));
+    return <SelectContext.Provider value={{ ...props, items, register, unregister }}>{children}</SelectContext.Provider>;
   },
   SelectTrigger: ({ children: _children, className: _className, ...props }) => {
     const select = useContext(SelectContext);
@@ -37,7 +40,7 @@ export const testUi: FtgUiContract = {
       <select {...props} value={select?.value ?? ""} disabled={select?.disabled} onChange={(event) => select?.onValueChange?.(event.target.value)}>
         <option value="" />
         {select?.items.map((item) => (
-          <option key={item.value} value={item.value}>
+          <option key={item.value} value={item.value} disabled={item.disabled}>
             {item.label}
           </option>
         ))}
@@ -46,9 +49,12 @@ export const testUi: FtgUiContract = {
   },
   SelectValue: () => null,
   SelectContent: ({ children }) => <>{children}</>,
-  SelectItem: ({ value, children }) => {
+  SelectItem: ({ value, disabled, children }) => {
     const select = useContext(SelectContext);
-    useEffect(() => select?.register(value, children));
+    useEffect(() => select?.register(value, children, disabled));
+    const unregister = select?.unregister;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => () => unregister?.(value), [value]);
     return null;
   },
   RadioGroup: ({ value, onValueChange, children, className: _className, ...props }) => (

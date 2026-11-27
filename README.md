@@ -489,11 +489,60 @@ Forms are drawn with your project's own components through `ftg.ui.ts`, so they 
 
 To move to another kit later (for example a company `@acme/ui` with the same components), change the imports in `ftg.ui.ts`. Nothing else imports the kit.
 
-shadcn has no Jalali (Persian) date picker. The built-in `date` widget is Gregorian; a Jalali picker is a custom widget (see below).
+The built-in `date` widget is Gregorian. For the Persian calendar there is `jalali-date` (see below).
 
 ## Input types
 
-Built in: `text`, `email`, `password`, `phone`, `textarea`, `number`, `money`, `select`, `radio`, `switch`, `date`, `datetime`, `hidden`, `line-items`.
+The generator picks an input for each field from its type, its format, its name and what it is a list of. "By name only" means a form asks for it: change `widget` in the form file.
+
+| Widget | What it is for | Picked for | `options` |
+| --- | --- | --- | --- |
+| `text` | One line of text | any text field with nothing more specific |  |
+| `email` | Email address | `format: email` |  |
+| `password` | Password | `format: password` |  |
+| `phone` | Phone number; Persian and Arabic digits are normalized | name has phone, mobile or ends in tel |  |
+| `textarea` | Long text | text longer than 255 characters |  |
+| `url` | Web address | `format: uri` |  |
+| `slug` | Address-safe name: lower case, dashes for spaces | field named `slug` or ending in `Slug` |  |
+| `masked` | Text typed into a fixed pattern (card number, postal code) | by name only | `mask` (required): `#` digit, `A` letter, `*` either. `send: "masked"` keeps the pattern in what is sent |
+| `otp` | A short code, one character per box | name has otp, verificationCode or oneTime | `length`, `kind: "any"` (digits only otherwise) |
+| `color` | A colour as `#rrggbb` | `format: color`, or a name ending in color with a length of 7 |  |
+| `number` | Integer or decimal | integer or number |  |
+| `money` | Amount with its currency | `x-money` |  |
+| `percent` | Number with a % sign; a field that allows nothing above 1 is typed as a percentage and sent as a fraction | number whose name has percent |  |
+| `stepper` | Number with minus and plus buttons | by name only | `step` |
+| `slider` | Number picked by dragging, between the field's minimum and maximum | by name only | `min`, `max`, `step` |
+| `rating` | Whole number given as stars | integer named `rating` or `stars` with a maximum of at most 10 | `max` |
+| `switch` | On/off | boolean |  |
+| `radio` | One of a few choices | enum with up to five values |  |
+| `segmented` | One of a few choices, as a row of joined buttons | by name only |  |
+| `select` | One choice from a dropdown | enum with more than five values; a relation (`countryId`) |  |
+| `tree-select` | One choice from a hierarchy; the data source returns each option with its `parent` | by name only | `leavesOnly` |
+| `checkbox-group` | Several of a few choices | list of an enum with up to five values |  |
+| `multi-select` | Several choices as chips with a dropdown to add more | list of a longer enum; a list of related IDs (`roleIds`) |  |
+| `transfer-list` | Several choices in two lists, available and chosen | by name only |  |
+| `tags` | Free values typed one at a time | list of text or numbers |  |
+| `date` | Calendar day (Gregorian), sent as `YYYY-MM-DD` | `format: date` |  |
+| `jalali-date` | Calendar day typed and picked in the Persian calendar, sent as a Gregorian `YYYY-MM-DD` | by name, or for every date field with `defaultWidgets` |  |
+| `datetime` | Instant, typed in local time, sent as UTC | `format: date-time` |  |
+| `time` | Time of day, `HH:mm` | `format: time` |  |
+| `month` | A month of a year, `YYYY-MM` | `format: month` |  |
+| `duration` | Hours and minutes; sent as ISO 8601 (`PT1H30M`) for text, as a number for a number field | `format: duration`; number whose name has duration | `unit`: `minutes`, `seconds` or `hours` |
+| `line-items` | A list of objects as a grid of lines, with computed columns and totals | list of objects |  |
+| `repeater` | A list of objects as cards, one small form per item | by name only (same `columns` as line-items) |  |
+| `key-value` | Free pairs of a name and a value | object with `additionalProperties` |  |
+| `hidden` | Kept and sent, never drawn (a version, an ID) | read-only fields, `version` |  |
+
+Things worth knowing:
+
+- **Options** go in the field view, next to `widget`: `{ name: "card", widget: "masked", options: { mask: "####-####-####-####" }, … }`. `ftg validate` reports a widget on a field it cannot hold (`WIDGET_TYPE_MISMATCH`) and a missing required option (`WIDGET_OPTION_MISSING`).
+- **A project-wide choice** goes in `ftg.config.ts`: `defaultWidgets: { date: "jalali-date" }` makes every newly generated date field a Persian calendar; `{ "multi-select": "transfer-list" }` works the same way. Existing form files are not touched.
+- **A list of IDs** (`roleIds`) is paired with the list of references it is read as (`roles: [{ id, name }]`), and loads its choices from the data source `roles.options`.
+- **Choices that depend on another field** (a city on its country): the spec says so with `x-depends-on`, the form file gets `dependsOn`, and the data source receives the form's values. When the other field changes, the choices are loaded again and a choice that is no longer offered is cleared.
+- **`tree-select`** needs a data source whose options say where they sit: `{ value, label, parent }`.
+- **`jalali-date`** opens its calendar under the box without a popover component, so it works with the UI kit the project already has. The same goes for `slider` (the browser's own range input) and the others: none of the inputs needs a new shadcn component.
+- **Your own widget keeps its name.** If your project registered a widget before ftg had one with that name (`tags`, say), yours keeps drawing its fields after an upgrade and ftg's stands aside; `ftg validate` mentions it (`WIDGET_SHADOWS_BUILTIN`). The fourteen original ones (`text` … `line-items`) cannot be replaced.
+- `examples/events-api.yaml` uses most of these.
 
 Two ways to add one:
 

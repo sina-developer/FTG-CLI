@@ -59,12 +59,12 @@ export type TableEdit = {
  * body, how a row maps to it, and the input each field gets. The same description an edit form
  * of that endpoint is generated from. Undefined when the list has no such endpoint, or it has no JSON body.
  */
-export function editFor(spec: LoadedSpec, list: ListIR, api: string): TableEdit | undefined {
+export function editFor(spec: LoadedSpec, list: ListIR, api: string, defaultWidgets?: Record<string, string>): TableEdit | undefined {
   const update = list.query.update;
   if (!update) return undefined;
   let ir;
   try {
-    ir = buildResource(spec, list.tag, [update.operationId], api);
+    ir = buildResource(spec, list.tag, [update.operationId], api, { defaultWidgets });
   } catch (error) {
     if (error instanceof CliError) return undefined;
     throw error;
@@ -75,7 +75,7 @@ export function editFor(spec: LoadedSpec, list: ListIR, api: string): TableEdit 
   // A cell has no layout: the width of a field in a form means nothing here.
   // A cell is one line high and narrow: a choice becomes a dropdown, long text a single line, and an
   // amount a plain number (the column already says what it is; the currency label would crowd the input).
-  const inCell: Record<string, string> = { radio: "select", textarea: "text", money: "number" };
+  const inCell: Record<string, string> = { radio: "select", segmented: "select", textarea: "text", money: "number", slider: "number", stepper: "number", "checkbox-group": "multi-select", "transfer-list": "multi-select" };
   const fields = form.sections.flatMap((section) => section.fields).map(({ span: _span, ...view }) => ({ ...view, widget: inCell[view.widget] ?? view.widget }));
   const prefixes = [`${ir.resource}.field.`, `${ir.resource}.enum.`];
   const messages = Object.fromEntries(Object.entries(form.messages).filter(([key]) => prefixes.some((prefix) => key.startsWith(prefix))));

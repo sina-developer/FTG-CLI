@@ -55,9 +55,54 @@ export const createUserForm = defineForm({
 
 ## Widgets
 
-`text`, `email`, `password`, `phone`, `textarea`, `number`, `money`, `select`, `radio`, `switch`, `date`, `datetime`, `hidden`, `line-items`.
+The generator picks one per field from its type, format, name and what it is a list of. To use another, change `widget` in the form file; "by name only" ones are never picked for you.
 
-The generator picks one per field from its type and format. To use another, change `widget` in the form file. A project widget is a component taking `WidgetProps` (from `ftg/form`), exported from `src/ftg/registry/index.ts`, passed to `<FtgProvider widgets>`, and listed under `registry.widgets` in `ftg.config.ts`.
+| Widget | What it is for | Picked for | `options` |
+| --- | --- | --- | --- |
+| `text` | One line of text | any text field with nothing more specific |  |
+| `email` | Email address | `format: email` |  |
+| `password` | Password | `format: password` |  |
+| `phone` | Phone number; Persian and Arabic digits are normalized | name has phone, mobile or ends in tel |  |
+| `textarea` | Long text | text longer than 255 characters |  |
+| `url` | Web address | `format: uri` |  |
+| `slug` | Address-safe name: lower case, dashes for spaces | field named `slug` or ending in `Slug` |  |
+| `masked` | Text typed into a fixed pattern (card number, postal code) | by name only | `mask` (required): `#` digit, `A` letter, `*` either. `send: "masked"` keeps the pattern in what is sent |
+| `otp` | A short code, one character per box | name has otp, verificationCode or oneTime | `length`, `kind: "any"` (digits only otherwise) |
+| `color` | A colour as `#rrggbb` | `format: color`, or a name ending in color with a length of 7 |  |
+| `number` | Integer or decimal | integer or number |  |
+| `money` | Amount with its currency | `x-money` |  |
+| `percent` | Number with a % sign; a field that allows nothing above 1 is typed as a percentage and sent as a fraction | number whose name has percent |  |
+| `stepper` | Number with minus and plus buttons | by name only | `step` |
+| `slider` | Number picked by dragging, between the field's minimum and maximum | by name only | `min`, `max`, `step` |
+| `rating` | Whole number given as stars | integer named `rating` or `stars` with a maximum of at most 10 | `max` |
+| `switch` | On/off | boolean |  |
+| `radio` | One of a few choices | enum with up to five values |  |
+| `segmented` | One of a few choices, as a row of joined buttons | by name only |  |
+| `select` | One choice from a dropdown | enum with more than five values; a relation (`countryId`) |  |
+| `tree-select` | One choice from a hierarchy; the data source returns each option with its `parent` | by name only | `leavesOnly` |
+| `checkbox-group` | Several of a few choices | list of an enum with up to five values |  |
+| `multi-select` | Several choices as chips with a dropdown to add more | list of a longer enum; a list of related IDs (`roleIds`) |  |
+| `transfer-list` | Several choices in two lists, available and chosen | by name only |  |
+| `tags` | Free values typed one at a time | list of text or numbers |  |
+| `date` | Calendar day (Gregorian), sent as `YYYY-MM-DD` | `format: date` |  |
+| `jalali-date` | Calendar day typed and picked in the Persian calendar, sent as a Gregorian `YYYY-MM-DD` | by name, or for every date field with `defaultWidgets` |  |
+| `datetime` | Instant, typed in local time, sent as UTC | `format: date-time` |  |
+| `time` | Time of day, `HH:mm` | `format: time` |  |
+| `month` | A month of a year, `YYYY-MM` | `format: month` |  |
+| `duration` | Hours and minutes; sent as ISO 8601 (`PT1H30M`) for text, as a number for a number field | `format: duration`; number whose name has duration | `unit`: `minutes`, `seconds` or `hours` |
+| `line-items` | A list of objects as a grid of lines, with computed columns and totals | list of objects |  |
+| `repeater` | A list of objects as cards, one small form per item | by name only (same `columns` as line-items) |  |
+| `key-value` | Free pairs of a name and a value | object with `additionalProperties` |  |
+| `hidden` | Kept and sent, never drawn (a version, an ID) | read-only fields, `version` |  |
+
+- Widget options go in the field view: `{ name: "card", widget: "masked", options: { mask: "####-####" }, … }`.
+- A widget only holds the kinds of field it is made for. After changing one, run `ftg validate --json`: `WIDGET_TYPE_MISMATCH` (its `fix` lists widgets that fit) and `WIDGET_OPTION_MISSING` are errors.
+- To change what the generator picks everywhere, set `defaultWidgets` in `ftg.config.ts` (`{ date: "jalali-date" }`) and generate; do not edit every form.
+- `multi-select`, `transfer-list`, `tree-select` and `select` on a relation need their data source registered ([wiring.md](wiring.md)); `tree-select` options carry `parent`.
+- `dependsOn: ["countryId"]` on a field reloads its data source when that field changes (the loader gets `values`) and clears a choice that is no longer offered. The generator writes it from `x-depends-on` in the spec.
+- `repeater` takes the same `columns` as `line-items`: to turn a grid into cards, change only `widget`.
+
+A different widget for one field: change `widget` in the form file. A project widget is a component taking `WidgetProps` (from `ftg/form`), exported from `src/ftg/registry/index.ts`, passed to `<FtgProvider widgets>`, and listed under `registry.widgets` in `ftg.config.ts`.
 
 `hidden` fields are not drawn but are part of the request (a `version`, an ID). Do not remove them.
 
@@ -116,6 +161,8 @@ Server validation errors land on their fields by the API's conventions (see [wir
 ## Common requests
 
 - **"Add a field"**: it must exist in the spec for that operation. Update the spec, generate again (`--on-conflict keep` if the form was edited, then add the field view to the form file by hand; `new` to compare with a fresh version).
+- **"Use the Persian calendar"**: `widget: "jalali-date"` on the field, or `defaultWidgets: { date: "jalali-date" }` in `ftg.config.ts` for every form generated from then on. The value sent stays a Gregorian `YYYY-MM-DD`.
+- **"Let the user pick several"**: the field must be a list in the spec. A short enum gets `checkbox-group`, a long one or a list of IDs `multi-select`; `transfer-list` by name.
 - **"Make this a dropdown from the API"**: `widget: "select"`, `dataSource: "<name>"`, and register the loader ([wiring.md](wiring.md)).
 - **"Two columns / tabs / steps"**: change `layout` in the form file, or generate with `--layout`.
 - **"Validate X"**: constraints come from the model. Add them in `<feature>.api.ts` (`fields: { phone: { pattern: "^\\+?[0-9]{7,15}$" } }`). Do not validate inside a widget or in `onSubmit`.

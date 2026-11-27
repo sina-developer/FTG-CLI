@@ -39,6 +39,31 @@ export const builtinTransforms: TransformRegistry = {
     since: "0.1.0",
     toForm: (step, record) => getPath(record[String(step.from)], String(step.idKey ?? "id")),
   },
+  /** read `roles: [{ id, name }, …]` → form `roleIds: [id, …]`. */
+  nestedIds: {
+    since: "0.9.0",
+    toForm: (step, record) => {
+      const list = record[String(step.from)];
+      if (!Array.isArray(list)) return list === undefined || list === null ? [] : list;
+      return list.map((entry) => (entry !== null && typeof entry === "object" ? getPath(entry, String(step.idKey ?? "id")) : entry));
+    },
+  },
+  /**
+   * A number that is `by` times larger in the input than on the wire: a share kept as 0.15 and
+   * typed as 15 (percent) has `by: 100`.
+   */
+  scale: {
+    since: "0.9.0",
+    toForm: (step, record) => {
+      const value = record[step.field];
+      const by = Number(step.by ?? 1);
+      return typeof value === "number" ? Math.round(value * by * 1e6) / 1e6 : value;
+    },
+    toWrite: (step, value) => {
+      const by = Number(step.by ?? 1);
+      return typeof value === "number" && by !== 0 ? Math.round((value / by) * 1e8) / 1e8 : value;
+    },
+  },
   /** "" → null (nullable) or left out (optional). Required fields keep "" so validation reports them. */
   emptyToNull: {
     since: "0.1.0",

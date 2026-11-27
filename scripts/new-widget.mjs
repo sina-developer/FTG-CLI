@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const name = process.argv[2];
 
 if (!name || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(name)) {
-  console.error("Usage: npm run widget:new -- <name>   (lowercase, kebab-case, for example jalali-date)");
+  console.error("Usage: npm run widget:new -- <name>   (lowercase, kebab-case, for example national-id)");
   process.exit(2);
 }
 

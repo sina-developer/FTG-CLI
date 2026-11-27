@@ -8,7 +8,8 @@ import { builtinTransforms } from "../../core/transforms";
 import { tableFeatureMetaByName } from "../../table-features/metas";
 import type { Condition, FormDef, ModelDef, OperationDef } from "../../core/types";
 import { SCHEMA_FORMAT } from "../../core/version";
-import { widgetMetaByName } from "../../widgets/metas";
+import { isFixedWidget, widgetMetaByName } from "../../widgets/metas";
+import { projectMetaList, projectMetas } from "../project/widgets";
 import { hashText } from "../openapi/load";
 import { findProjectRoot, importProjectModule, loadConfig } from "../project/config";
 import { findFiles } from "../project/layout";
@@ -106,6 +107,7 @@ const fieldView = z.looseObject({
   dataSource: z.string().optional(),
   dependsOn: z.array(z.string()).optional(),
   choices: z.array(z.object({ value: z.string(), label: message })).optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
 });
 
 const formSchema = z.looseObject({
@@ -118,6 +120,33 @@ const formSchema = z.looseObject({
   rules: z.array(z.looseObject({ field: z.string().min(1) })).optional(),
   submit: z.object({ label: message }),
 });
+
+/**
+ * Whether a widget can do its job on a field: it holds that kind of value, and the view gives it
+ * the options it cannot work without. Only widgets that say what they need are checked.
+ */
+function widgetFit(view: { widget: string; options?: Record<string, unknown> }, field: { type: string } | undefined, at: Record<string, unknown>, where: string): Problem[] {
+  const meta = projectMetas()[view.widget];
+  const out: Problem[] = [];
+  if (!meta) return out;
+  if (field && meta.types && !(meta.types as string[]).includes(field.type)) {
+    out.push({ ...at, code: "WIDGET_TYPE_MISMATCH", widget: view.widget, message: `Widget "${view.widget}" on ${where} cannot hold a field of type "${field.type}" (it is for: ${meta.types.join(", ")}).`, fix: `Use a widget made for "${field.type}" fields: ${widgetsFor(field.type).join(", ") || "a widget of your own"}.` });
+  }
+  for (const key of meta.requires ?? []) {
+    const value = view.options?.[key];
+    if (value === undefined || value === null || value === "") {
+      out.push({ ...at, code: "WIDGET_OPTION_MISSING", widget: view.widget, option: key, message: `Widget "${view.widget}" on ${where} needs "options.${key}".`, fix: `Add options: { ${key}: … } to the field.` });
+    }
+  }
+  return out;
+}
+
+/** Built-in widgets that can hold a kind of field. */
+function widgetsFor(type: string): string[] {
+  return projectMetaList()
+    .filter((meta) => !meta.hidden && (meta.types as string[] | undefined)?.includes(type))
+    .map((meta) => meta.name);
+}
 
 function conditionFields(condition: Condition | undefined, out: string[] = []): string[] {
   if (!condition) return out;
@@ -148,6 +177,26 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
   const rel = (absolute: string) => relativePosix(projectRoot, absolute);
   const errors: Problem[] = [];
   const warnings: Problem[] = [];
+
+  // A widget of the project that shares its name with a built-in: say which of the two is drawing.
+  for (const name of config.registry?.widgets ?? []) {
+    if (!widgetMetaByName[name]) continue;
+    if (isFixedWidget(name)) {
+      warnings.push({ code: "WIDGET_NAME_FIXED", file: "ftg.config.ts", widget: name, message: `The project registers a widget named "${name}", but that built-in cannot be replaced: ftg's is used and yours is ignored.`, fix: "Give your widget another name and use that name in your forms." });
+    } else {
+      warnings.push({ code: "WIDGET_SHADOWS_BUILTIN", file: "ftg.config.ts", widget: name, message: `The project registers a widget named "${name}", and ftg now has a built-in with that name. Yours keeps drawing its fields; ftg's is not used in this project.`, fix: `Nothing to do if that is what you want. To use ftg's "${name}", remove yours from the registry and from registry.widgets.` });
+    }
+  }
+
+  // `defaultWidgets` swaps one input type for another in newly generated forms: both sides must exist.
+  const knownWidgets = new Set([...Object.keys(widgetMetaByName), ...(config.registry?.widgets ?? [])]);
+  for (const [from, to] of Object.entries(config.defaultWidgets ?? {})) {
+    for (const name of [from, to]) {
+      if (name === from ? !widgetMetaByName[name] : !knownWidgets.has(name)) {
+        errors.push({ code: "DEFAULT_WIDGET_UNKNOWN", file: "ftg.config.ts", widget: String(name), message: `defaultWidgets names "${String(name)}", which is not ${name === from ? "a built-in widget" : "a widget ftg knows"}.`, fix: `Use one of: ${Object.keys(widgetMetaByName).join(", ")}${name === from ? "" : ", or a widget listed under registry.widgets"}.` });
+      }
+    }
+  }
 
   if (!existsSync(path.join(root, "ftg.ui.ts"))) {
     errors.push({ code: "UI_MISSING", file: rel(path.join(root, "ftg.ui.ts")), message: "The UI kit injection file is missing.", fix: "Run `ftg init` to create it." });
@@ -510,6 +559,7 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
           if (!widgets.has(view.widget)) {
             errors.push({ ...at, code: "WIDGET_UNKNOWN", widget: view.widget, message: `Unknown widget "${view.widget}" on "${view.name}".`, fix: `Use a built-in widget (${Object.keys(widgetMetaByName).join(", ")}), or register yours and list it under registry.widgets in ftg.config.ts.` });
           }
+          errors.push(...widgetFit(view, operation.write.fields[view.name], at, `"${view.name}"`));
           if (view.dataSource && !dataSources.has(view.dataSource)) {
             warnings.push({ ...at, code: "DATA_SOURCE_UNREGISTERED", message: `"${view.name}" loads its options from data source "${view.dataSource}", which is not registered yet; the field will have no options.`, fix: `Add "${view.dataSource}" to dataSources in ${config.root}/registry/index.ts and list it under registry.dataSources in ftg.config.ts.` });
           }
@@ -524,6 +574,7 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
               if (!widgets.has(column.widget)) {
                 errors.push({ ...inLine, code: "WIDGET_UNKNOWN", widget: column.widget, message: `Unknown widget "${column.widget}" on column "${column.name}" of "${view.name}".`, fix: `Use a built-in widget (${Object.keys(widgetMetaByName).join(", ")}), or register yours and list it under registry.widgets in ftg.config.ts.` });
               }
+              if (!column.compute) errors.push(...widgetFit(column, lineFields[column.name], inLine, `column "${column.name}" of "${view.name}"`));
               for (const source of column.compute?.of ?? []) {
                 if (!lineFields[source] && !names.has(source)) {
                   errors.push({ ...inLine, code: "LINE_COMPUTE_UNKNOWN", message: `Column "${column.name}" of "${view.name}" is worked out from "${source}", which is not a field of a line.`, fix: `Use fields of the line: ${Object.keys(lineFields).join(", ")}.` });
@@ -539,7 +590,7 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
           }
           if (catalog) {
             const keys = [view.label, view.placeholder, view.help, ...(view.choices ?? []).map((choice) => choice.label)].filter((entry) => entry !== undefined);
-            const drawn = !widgetMetaByName[view.widget]?.hidden;
+            const drawn = !projectMetas()[view.widget]?.hidden;
             for (const entry of keys) {
               if (drawn && !(entry.key in catalog)) warnings.push({ ...at, code: "MESSAGE_MISSING", key: entry.key, message: `Message key "${entry.key}" is not in ${rel(catalogPath)}; the default text is shown.`, fix: `Add "${entry.key}": "${entry.default}" to the catalog.` });
             }

@@ -13,6 +13,27 @@ import { Widget as DateWidget } from "./date/widget";
 import { Widget as DatetimeWidget } from "./datetime/widget";
 import { Widget as HiddenWidget } from "./hidden/widget";
 import { Widget as LineItemsWidget } from "./line-items/widget";
+import { Widget as MultiSelectWidget } from "./multi-select/widget";
+import { Widget as CheckboxGroupWidget } from "./checkbox-group/widget";
+import { Widget as TagsWidget } from "./tags/widget";
+import { Widget as TransferListWidget } from "./transfer-list/widget";
+import { Widget as SegmentedWidget } from "./segmented/widget";
+import { Widget as TreeSelectWidget } from "./tree-select/widget";
+import { Widget as TimeWidget } from "./time/widget";
+import { Widget as MonthWidget } from "./month/widget";
+import { Widget as DurationWidget } from "./duration/widget";
+import { Widget as JalaliDateWidget } from "./jalali-date/widget";
+import { Widget as PercentWidget } from "./percent/widget";
+import { Widget as SliderWidget } from "./slider/widget";
+import { Widget as RatingWidget } from "./rating/widget";
+import { Widget as StepperWidget } from "./stepper/widget";
+import { Widget as MaskedWidget } from "./masked/widget";
+import { Widget as OtpWidget } from "./otp/widget";
+import { Widget as ColorWidget } from "./color/widget";
+import { Widget as UrlWidget } from "./url/widget";
+import { Widget as SlugWidget } from "./slug/widget";
+import { Widget as RepeaterWidget } from "./repeater/widget";
+import { Widget as KeyValueWidget } from "./key-value/widget";
 import type { WidgetComponent } from "./types";
 
 export const builtinWidgets: Record<string, WidgetComponent> = {
@@ -30,4 +51,25 @@ export const builtinWidgets: Record<string, WidgetComponent> = {
   datetime: DatetimeWidget,
   hidden: HiddenWidget,
   "line-items": LineItemsWidget,
+  "multi-select": MultiSelectWidget,
+  "checkbox-group": CheckboxGroupWidget,
+  tags: TagsWidget,
+  "transfer-list": TransferListWidget,
+  segmented: SegmentedWidget,
+  "tree-select": TreeSelectWidget,
+  time: TimeWidget,
+  month: MonthWidget,
+  duration: DurationWidget,
+  "jalali-date": JalaliDateWidget,
+  percent: PercentWidget,
+  slider: SliderWidget,
+  rating: RatingWidget,
+  stepper: StepperWidget,
+  masked: MaskedWidget,
+  otp: OtpWidget,
+  color: ColorWidget,
+  url: UrlWidget,
+  slug: SlugWidget,
+  repeater: RepeaterWidget,
+  "key-value": KeyValueWidget,
 };

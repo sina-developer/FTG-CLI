@@ -2,6 +2,41 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.9.0
+
+Twenty-one more input types.
+
+- **Several choices:** `checkbox-group` (a short enum), `multi-select` (chips and a dropdown), `transfer-list` (two lists), `tags` (free values).
+- **One choice:** `segmented` (joined buttons), `tree-select` (a hierarchy; options carry `parent`).
+- **Dates and time:** `jalali-date` (typed and picked in the Persian calendar, sent as a Gregorian day), `time`, `month`, `duration` (hours and minutes; ISO 8601 text or a number of minutes, seconds or hours).
+- **Numbers:** `percent` (a fraction field is typed as a percentage), `slider`, `stepper`, `rating`.
+- **Text:** `masked` (a fixed pattern such as a card number), `otp` (one character per box), `color`, `url`, `slug`.
+- **Structured values:** `repeater` (a list of objects as cards, with the same columns as `line-items`), `key-value` (free pairs for a map).
+- None of them needs a new UI kit component: `ftg init` installs nothing more, and existing `ftg.ui.ts` files keep working.
+
+What the generator now does on its own (existing form files are not touched; only new generations differ):
+
+- A list of an enum becomes `checkbox-group` or `multi-select`, a list of text or numbers `tags`. Until now these fell back to a text box.
+- A list of IDs (`roleIds`) is paired with the list of references it is read as (`roles`), gets a `multi-select` with the data source `roles.options`, and is prefilled through the new `nestedIds` transform.
+- `format: time`, `month`, `duration`, `uri` and `color` get `time`, `month`, `duration`, `url` and `color`. A number named `…Percent` gets `percent`, a `rating` of at most 10 gets stars, `slug` gets `slug`, a field named like a one-time code gets `otp`, and an integer named `duration…` gets `duration`.
+- An object with `additionalProperties` and no fields of its own is a map: the Model records what its values are (`additional`), validates them, and the form gets `key-value`.
+- `x-depends-on` on a field becomes `dependsOn` in the form.
+
+Also new:
+
+- `defaultWidgets` in `ftg.config.ts` swaps the widget the generator picks: `{ date: "jalali-date" }` gives every newly generated date field a Persian calendar.
+- Widget metas can say which kinds of field they hold (`types`), which options they need (`requires`), what options a new view starts with (`options`) and that they take the full row (`wide`). `ftg validate` reports `WIDGET_TYPE_MISMATCH`, `WIDGET_OPTION_MISSING` and `DEFAULT_WIDGET_UNKNOWN`.
+- `fillForm` in `ftg/testing` fills every new input, so generated tests cover forms that use them. `examples/events-api.yaml` is a spec that uses most of them.
+- Transforms `nestedIds` and `scale`. An `Option` may carry `parent`. The UI contract's `SelectValue` may get `children` and `SelectItem` `disabled`, and `Input` may get `maxLength`, `onFocus`, `onKeyDown` and `onPaste` (shadcn's components already take them).
+
+Changed behaviour, on purpose:
+
+- A field with `dependsOn` now lets go of its value when the field it depends on changes and the new choices no longer offer it. Before, the stale choice stayed selected and was sent.
+
+Backward compatibility:
+
+- **A built-in never takes over a name your project already uses.** If your project registered its own `tags`, `multi-select`, `jalali-date` or any other name that is now built in, yours keeps drawing its fields exactly as before: ftg's widget of that name, and everything that comes with it (empty value, transforms, checks), stands aside in your project. `ftg validate` says so with the warning `WIDGET_SHADOWS_BUILTIN`; remove your widget from the registry to use ftg's. This holds for every built-in added from now on. The fourteen original ones still cannot be replaced, as before, and a project widget with one of their names now gets the warning `WIDGET_NAME_FIXED` instead of being ignored silently.
+
 ## 0.8.1
 
 The repository stands on its own.

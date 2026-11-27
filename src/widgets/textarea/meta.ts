@@ -8,5 +8,6 @@ export const meta: WidgetMeta = {
   match: (field) => (field.type === "string" && (field.maxLength ?? 0) > 255 ? 30 : 0),
   empty: "",
   sketch: "[ text ...             ]",
+  wide: true,
   transforms: (name) => ({ toWrite: [{ kind: "normalizeText", field: name }] }),
 };

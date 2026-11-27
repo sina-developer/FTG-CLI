@@ -1,4 +1,4 @@
-import type { ChangeEvent, ComponentType, CSSProperties, FocusEvent, ReactNode } from "react";
+import type { ChangeEvent, ClipboardEvent, ComponentType, CSSProperties, FocusEvent, KeyboardEvent, ReactNode } from "react";
 
 /**
  * The primitives the engines draw with. The project injects its UI kit once in `ftg.ui.ts`.
@@ -27,8 +27,12 @@ export type FtgInputProps = Common & {
   inputMode?: "text" | "numeric" | "decimal" | "tel" | "email" | "url";
   autoComplete?: string;
   dir?: "ltr" | "rtl" | "auto";
+  maxLength?: number;
   onChange?: (event: ChangeEvent<HTMLInputElement>) => void;
   onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
+  onFocus?: (event: FocusEvent<HTMLInputElement>) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onPaste?: (event: ClipboardEvent<HTMLInputElement>) => void;
 };
 
 export type FtgTextareaProps = Common & {
@@ -66,9 +70,10 @@ export type FtgUiContract = {
     children?: ReactNode;
   }>;
   SelectTrigger: ComponentType<Common & { children?: ReactNode }>;
-  SelectValue: ComponentType<{ placeholder?: string }>;
+  /** `children` replaces the text shown for the chosen item (a tree select shows the full path). */
+  SelectValue: ComponentType<{ placeholder?: string; children?: ReactNode }>;
   SelectContent: ComponentType<{ children?: ReactNode }>;
-  SelectItem: ComponentType<{ value: string; children?: ReactNode }>;
+  SelectItem: ComponentType<{ value: string; disabled?: boolean; children?: ReactNode }>;
 
   RadioGroup: ComponentType<
     Common & { value?: string; onValueChange?: (value: string) => void; children?: ReactNode }

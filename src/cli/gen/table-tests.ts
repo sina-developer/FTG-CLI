@@ -1,4 +1,5 @@
 import { initialValues } from "../../core/form-values";
+import { projectMetas } from "../project/widgets";
 import { PACKAGE_NAME } from "../../core/version";
 import { buildPayload } from "../../form/submit";
 import { builtinTransforms } from "../../core/transforms";
@@ -70,7 +71,7 @@ export function buildTableTest(ir: ListIR, view: TableView, runner: TestRunner):
         return !column.path && editView?.widget === "text" && field?.type === "string" && !field.pattern && !field.format && (field.maxLength === undefined || field.maxLength >= 7) && typeof rows[0]?.[column.name] === "string";
       })
     : undefined;
-  const editCheck = edit && editColumn && rows[0] ? buildPayload(edit.operation, undefined, initialValues(edit.fields, edit.operation, { ...rows[0], [editColumn.name]: "Changed" }), builtinTransforms) : undefined;
+  const editCheck = edit && editColumn && rows[0] ? buildPayload(edit.operation, undefined, initialValues(edit.fields, edit.operation, { ...rows[0], [editColumn.name]: "Changed" }, undefined, projectMetas()), builtinTransforms) : undefined;
   const canEdit = Boolean(editCheck && Object.keys(editCheck.errors).length === 0 && Object.keys(editCheck.nested).length === 0);
   const updatePath = query.update?.path.replace(/\{(\w+)\}/g, ":$1");
 

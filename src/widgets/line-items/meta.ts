@@ -8,4 +8,5 @@ export const meta: WidgetMeta = {
   match: (field) => (field.type === "array" && field.items?.type === "object" ? 20 : 0),
   empty: [],
   sketch: "| Item | Qty | Price |",
+  wide: true,
 };

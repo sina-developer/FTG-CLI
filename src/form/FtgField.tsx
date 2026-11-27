@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useFormContext, useWatch } from "react-hook-form";
+import { freshEmpty } from "../core/form-values";
 import type { FieldDef, FieldView, Rule } from "../core/types";
 import { decodeMessage } from "../core/zod";
-import { widgetMetaByName } from "../widgets/metas";
 import type { Option } from "../widgets/types";
 import { useFtg } from "./context";
 import { fieldState, ruleDependencies } from "./rules";
@@ -15,8 +15,8 @@ const spanClass: Record<number, string> = {
 };
 
 function useOptions(view: FieldView, field: FieldDef): { options: Option[]; loading: boolean } {
-  const { dataSources, t } = useFtg();
-  const { control, getValues } = useFormContext();
+  const { dataSources, t, widgetMeta } = useFtg();
+  const { control, getValues, setValue } = useFormContext();
   // Subscribes only to the fields this data source depends on.
   const dependencies = useWatch({ control, name: view.dependsOn ?? [] });
   const dependencyKey = JSON.stringify(dependencies);
@@ -27,6 +27,8 @@ function useOptions(view: FieldView, field: FieldDef): { options: Option[]; load
     options: [],
     loading: Boolean(view.dataSource),
   });
+  /** The first load fills the field's choices; later ones follow a change of a field it depends on. */
+  const reloaded = useRef(false);
 
   useEffect(() => {
     if (!view.dataSource) return;
@@ -39,9 +41,24 @@ function useOptions(view: FieldView, field: FieldDef): { options: Option[]; load
       return;
     }
     let cancelled = false;
+    const followsChange = reloaded.current && (view.dependsOn?.length ?? 0) > 0;
+    reloaded.current = true;
     setLoaded((previous) => ({ options: previous.options, loading: true }));
     Promise.resolve(source({ field: view.name, values: getValues() }))
-      .then((options) => !cancelled && setLoaded({ options, loading: false }))
+      .then((options) => {
+        if (cancelled) return;
+        setLoaded({ options, loading: false });
+        if (!followsChange) return;
+        // The field it depends on changed (another country): a choice the new list does not offer (a city of the old one) is let go.
+        const offered = new Set(options.map((option) => option.value));
+        const current: unknown = getValues(view.name);
+        if (Array.isArray(current)) {
+          const kept = current.filter((entry) => offered.has(String(entry)));
+          if (kept.length !== current.length) setValue(view.name, kept, { shouldDirty: true });
+        } else if (current !== "" && current !== null && current !== undefined && !offered.has(String(current))) {
+          setValue(view.name, freshEmpty(widgetMeta[view.widget]?.empty ?? ""), { shouldDirty: true });
+        }
+      })
       .catch(() => !cancelled && setLoaded({ options: [], loading: false }));
     return () => {
       cancelled = true;
@@ -68,17 +85,17 @@ export type FtgFieldProps = {
 
 /** One field: label, widget, help text and error, wired to form state. */
 export function FtgField({ view, field, rules, idPrefix, locked }: FtgFieldProps) {
-  const { ui, t, widgets, dataSources, locale } = useFtg();
+  const { ui, t, widgets, widgetMeta, dataSources, locale } = useFtg();
   const { control, getValues } = useFormContext();
   const { options, loading } = useOptions(view, field);
-  const registry = useMemo(() => ({ widgets, dataSources }), [widgets, dataSources]);
+  const registry = useMemo(() => ({ widgets, dataSources, metas: widgetMeta }), [widgets, dataSources, widgetMeta]);
 
   // Re-render for rule changes only when a field the rules read changes.
   const dependencies = ruleDependencies(rules?.filter((rule) => rule.field === view.name));
   useWatch({ control, name: dependencies });
   const state = fieldState(rules, view.name, getValues());
 
-  const meta = widgetMetaByName[view.widget];
+  const meta = widgetMeta[view.widget];
   let Widget = widgets[view.widget];
   if (!Widget) {
     // A schema written for a newer package, or a project widget that was not registered.

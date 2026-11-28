@@ -59,16 +59,16 @@ describe("what the spec says, the form gets", () => {
     const loaded = await loadSpec(crmSpec, repoRoot);
     const ir = buildResource(loaded, "Customer", ["createCustomer"], "core");
     // Users are not named after the field, so the spec names their list (x-options-from).
-    expect(ir.operations.createCustomer?.write.fields.accountManagerId?.relation).toEqual({ readField: "accountManager", idKey: "id", labelKey: "name", schema: "Reference", list: "listUsers", lookup: true });
+    expect(ir.operations.createCustomer?.write.fields.accountManagerId?.relation).toEqual({ readField: "accountManager", idKey: "id", labelKey: "name", schema: "Reference", list: "listStaff", lookup: true });
     const pick = (def: Partial<FieldDef>, name = "ownerId") => pickWidget(field(def), name).name;
     expect(pick({ relation: { readField: "owner", idKey: "id", lookup: true } })).toBe("lookup");
     // A short list keeps its dropdown; a list of IDs keeps its chips.
     expect(pick({ relation: { readField: "owner", idKey: "id" } })).toBe("select");
     expect(pick({ type: "array", items: field({}), relation: { readField: "owners", idKey: "id", many: true, lookup: true } }, "ownerIds")).toBe("multi-select");
 
-    const users = planOptions(loaded, "accountManager.options", "core", "listUsers")!;
-    expect(users).toMatchObject({ entity: "user", exportName: "accountManagerOptions", fileName: "account-manager.options.gen" });
-    expect(users.def).toEqual({ format: 1, name: "accountManager.options", api: "core", entity: "user", operation: "listUsers", path: "/users", query: { page: 0, size: 50 }, itemsPath: "items", value: "id", label: "name", description: "email", search: { param: "q" } });
+    const users = planOptions(loaded, "accountManager.options", "core", "listStaff")!;
+    expect(users).toMatchObject({ entity: "staff", exportName: "accountManagerOptions", fileName: "account-manager.options.gen" });
+    expect(users.def).toEqual({ format: 1, name: "accountManager.options", api: "core", entity: "staff", operation: "listStaff", path: "/staff", query: { page: 0, size: 50 }, itemsPath: "items", value: "id", label: "name", description: "email", search: { param: "q" } });
     // The rest of the list is reachable by searching, so nothing is cut short and nothing is warned about.
     expect(users.warnings).toEqual([]);
     // Without the hint there is no list called "accountManagers" to find.
@@ -117,8 +117,8 @@ describe("ftg generate and ftg validate", () => {
     await runInit({ cwd: dir });
     const result = await runGenerate({ cwd: dir, from: spec, operations: ["createCustomer", "updateCustomer", "uploadCustomerDocument"] });
     expect(result.ok).toBe(true);
-    expect(result.dataSources).toEqual({ generated: [{ name: "accountManager.options", operation: "listUsers", file: "src/entities/user/api/account-manager.options.gen.ts" }], toRegister: [] });
-    expect(read(dir, "src/entities/user/api/account-manager.options.gen.ts")).toContain('search: { param: "q" }');
+    expect(result.dataSources).toEqual({ generated: [{ name: "accountManager.options", operation: "listStaff", file: "src/entities/staff/api/account-manager.options.gen.ts" }], toRegister: [] });
+    expect(read(dir, "src/entities/staff/api/account-manager.options.gen.ts")).toContain('search: { param: "q" }');
     const form = read(dir, "src/features/create-customer/model/create-customer.form.ts");
     expect(form).toMatch(/name: "accountManagerId",\s+widget: "lookup",/);
     expect(form).toMatch(/name: "address",\s+widget: "group",/);

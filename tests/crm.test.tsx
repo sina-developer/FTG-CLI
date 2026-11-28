@@ -127,14 +127,14 @@ describe("a search box for a long list", () => {
   });
 
   it("is what a generated data source answers: the list endpoint, asked through its search parameter", async () => {
-    const def = planOptions(await loadSpec(crmSpec, repoRoot), "accountManager.options", "core", "listUsers")!.def;
-    expect(def).toMatchObject({ path: "/users", description: "email", search: { param: "q" } });
+    const def = planOptions(await loadSpec(crmSpec, repoRoot), "accountManager.options", "core", "listStaff")!.def;
+    expect(def).toMatchObject({ path: "/staff", description: "email", search: { param: "q" } });
     const request = vi.fn(async () => ({ status: 200, data: { items: [{ id: "u3", name: "Lena Vogel", email: "lena@example.com" }], total: 1 } }));
     const load = optionsLoader(def, () => ({ core: { request } }));
     expect(await load({ field: "accountManagerId", values: {}, search: " len " })).toEqual([{ value: "u3", label: "Lena Vogel", description: "lena@example.com" }]);
-    expect(request).toHaveBeenLastCalledWith({ method: "GET", path: "/users?page=0&size=50&q=len" });
+    expect(request).toHaveBeenLastCalledWith({ method: "GET", path: "/staff?page=0&size=50&q=len" });
     await load({ field: "accountManagerId", values: {} });
-    expect(request).toHaveBeenLastCalledWith({ method: "GET", path: "/users?page=0&size=50" });
+    expect(request).toHaveBeenLastCalledWith({ method: "GET", path: "/staff?page=0&size=50" });
   });
 });
 

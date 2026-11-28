@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: >
     A small example for the inputs that are more than one box: a customer has an address (an
-    object with fields of its own), an account manager chosen from a long list of users that can
+    object with fields of its own), an account manager chosen from a long list of staff that can
     be searched, and a contract that runs from one day to another. A second endpoint takes a
     document as a file, with a title beside it.
 servers:
@@ -88,21 +88,21 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Document' }
         "422": { $ref: '#/components/responses/ValidationError' }
-  /users:
+  /staff:
     get:
-      operationId: listUsers
-      tags: [User]
-      summary: Users, a page at a time, searched by name or email
+      operationId: listStaff
+      tags: [Staff]
+      summary: Staff, a page at a time, searched by name or email
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
         - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
         - { name: q, in: query, schema: { type: string } }
       responses:
         "200":
-          description: One page of users
+          description: One page of staff
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/UserPage' }
+              schema: { $ref: '#/components/schemas/StaffPage' }
 components:
   responses:
     ValidationError:
@@ -132,20 +132,20 @@ components:
         city: { type: string, maxLength: 60 }
         postalCode: { type: string, maxLength: 10 }
         country: { $ref: '#/components/schemas/Country' }
-    User:
+    Staff:
       type: object
       required: [id, name, email]
       properties:
         id: { type: string, format: uuid }
         name: { type: string, maxLength: 80 }
         email: { type: string, format: email }
-    UserPage:
+    StaffPage:
       type: object
       required: [items, total]
       properties:
         items:
           type: array
-          items: { $ref: '#/components/schemas/User' }
+          items: { $ref: '#/components/schemas/Staff' }
         total: { type: integer }
     Customer:
       type: object
@@ -165,8 +165,8 @@ components:
       properties:
         name: { type: string, maxLength: 120 }
         email: { type: string, format: email }
-        # Users are not named after this field, so the spec says where its choices come from.
-        accountManagerId: { type: string, format: uuid, x-options-from: listUsers }
+        # Staff are not named after this field, so the spec says where its choices come from.
+        accountManagerId: { type: string, format: uuid, x-options-from: listStaff }
         address: { $ref: '#/components/schemas/Address' }
         contractStart: { type: string, format: date }
         contractEnd: { type: string, format: date }
@@ -176,8 +176,8 @@ components:
       properties:
         name: { type: string, maxLength: 120 }
         email: { type: string, format: email }
-        # Users are not named after this field, so the spec says where its choices come from.
-        accountManagerId: { type: string, format: uuid, x-options-from: listUsers }
+        # Staff are not named after this field, so the spec says where its choices come from.
+        accountManagerId: { type: string, format: uuid, x-options-from: listStaff }
         address: { $ref: '#/components/schemas/Address' }
         contractStart: { type: string, format: date }
         contractEnd: { type: string, format: date }

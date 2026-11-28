@@ -1,7 +1,8 @@
 import { freshEmpty } from "../../core/form-values";
 import type { FieldDef, LineColumnView } from "../../core/types";
 import { decodeMessage } from "../../core/zod";
-import { cellValue, formatNumber, moneyOf, withComputed, type Line } from "../line-items/lines";
+import { evaluate } from "../../form/rules";
+import { cellValue, formatNumber, moneyOf, moveLine, withComputed, type Line } from "../line-items/lines";
 import { widgetMetaByName } from "../metas";
 import { useColumnOptions } from "../options";
 import type { WidgetProps } from "../types";
@@ -41,6 +42,8 @@ export function Widget(props: WidgetProps) {
     props.onChange(items.map((item, position) => (position === index ? withComputed(all, fields, { ...item, [name]: value }) : item)));
   const add = () => props.onChange([...items, emptyItem()]);
   const remove = (index: number) => props.onChange(items.filter((_item, position) => position !== index));
+  const reorder = view.options?.reorder === true && !disabled;
+  const move = (from: number, to: number) => props.onChange(moveLine(items, from, to));
 
   const atMost = field.maxItems !== undefined && items.length >= field.maxItems;
   const atLeast = field.minItems !== undefined && items.length <= field.minItems;
@@ -54,6 +57,16 @@ export function Widget(props: WidgetProps) {
           <div key={index} role="group" aria-label={t("ftg.repeater.item", { line: index + 1 })} className="rounded-md border" data-ftg-line={index}>
             <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3 py-1.5">
               <span className="text-sm font-medium">{t("ftg.repeater.item", { line: index + 1 })}</span>
+              {reorder ? (
+                <span className="ms-auto flex items-center" data-ftg-line-order>
+                  <button type="button" className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30" disabled={index === 0} aria-label={t("ftg.lines.moveUp", { line: index + 1 })} onClick={() => move(index, index - 1)}>
+                    <span aria-hidden="true">↑</span>
+                  </button>
+                  <button type="button" className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30" disabled={index === items.length - 1} aria-label={t("ftg.lines.moveDown", { line: index + 1 })} onClick={() => move(index, index + 1)}>
+                    <span aria-hidden="true">↓</span>
+                  </button>
+                </span>
+              ) : null}
               <ui.Button type="button" variant="ghost" size="icon" className="size-8" disabled={disabled || atLeast} aria-label={t("ftg.repeater.remove", { line: index + 1 })} onClick={() => remove(index)}>
                 <span aria-hidden="true">×</span>
               </ui.Button>
@@ -61,6 +74,9 @@ export function Widget(props: WidgetProps) {
             <div className="grid gap-3 p-3 md:grid-cols-2">
               {columns.map((column) => {
                 const id = `${props.id}-${index}-${column.name}`;
+                // A field of an item can have rules of its own, decided from that item's values.
+                if (column.visibleWhen && !evaluate(column.visibleWhen, item)) return null;
+                const off = disabled || (column.disabledWhen ? evaluate(column.disabledWhen, item) : false);
                 const wide = metas[column.widget]?.wide || column.widget === "textarea" || (column.span ?? 1) > 1;
                 if (column.compute) {
                   const value = cellValue(column, item);
@@ -95,7 +111,7 @@ export function Widget(props: WidgetProps) {
                         onChange={(value) => change(index, column.name, value)}
                         // Leaving one field does not check the whole list: errors show on submit, then follow what is typed.
                         onBlur={() => undefined}
-                        disabled={disabled}
+                        disabled={off}
                         invalid={Boolean(decoded)}
                         describedBy={errorId}
                         options={options[column.name]?.options ?? []}

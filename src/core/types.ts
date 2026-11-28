@@ -194,6 +194,13 @@ export type LineColumnView = FieldView & {
   /** Shown in the totals row under the lines. */
   aggregate?: "sum" | "avg" | "min" | "max" | "count";
   /**
+   * Rules for this column on each line, read from the other fields of the same line: shown only
+   * when, disabled when, required when. A cell that is not shown is neither checked nor sent.
+   */
+  visibleWhen?: Condition;
+  disabledWhen?: Condition;
+  requiredWhen?: Condition;
+  /**
    * A value worked out from other columns of the same line, shown read-only: their product
    * (quantity × price) or their sum. When the column is also a field of the line it is sent with
    * the line; otherwise it is only shown.

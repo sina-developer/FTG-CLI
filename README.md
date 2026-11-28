@@ -161,6 +161,12 @@ Each column gets the widget it would get in a form (text, number, money, switch,
 - **Same rules as the rest of the form.** Each line goes through the endpoint's transforms (amounts are typed in major units and sent in the API's units) and is validated by the Model. An error shows on its own cell, including server errors that name a line (`lines.2.quantity`).
 - **Permissions** apply to the field as a whole: a user who may not change `lines` sees the grid read-only.
 
+### Lines, further
+
+- **Rules per line.** A column can be shown, disabled or required depending on the other fields of the same line: `{ name: "reason", …, visibleWhen: { field: "kind", op: "eq", value: "other" }, requiredWhen: … }`. A cell that is not shown is neither checked nor sent, even when the API's schema marks the field required.
+- **Order.** `options: { reorder: true }` on a `line-items` or `repeater` field adds arrows that move a line up and down; in a grid a line can also be dragged. The order on screen is the order sent.
+- **A list inside a line.** A list of objects whose items hold a list of objects themselves (the legs of a trip, each with stops) is generated as cards (`repeater`), with the inner list as a small grid inside each card. It is described the same way, one level down: the column of the inner list has `columns` of its own.
+
 ## Tables
 
 ```bash
@@ -280,7 +286,15 @@ ftg generate table --from openapi/sales-api.yaml --operation listCustomers --fea
 
 **10,000+ rows.** With `virtual-scroll` only the rows in view are drawn. A table without it does the same by itself whenever it has more than 200 lines to draw at once (a big group opened, a whole tree expanded, a long list without pages): the table becomes a box that scrolls, and goes back to its natural height when there is less to show. An endpoint that returns everything is sorted and searched in the browser; a paged endpoint is loaded page after page as the user scrolls.
 
-**In the URL.** Page, sort, search and filters are kept in the URL, so a view can be shared and the back button works. Pass `urlState={false}` for a table in a dialog.
+**In the URL.** Page, sort, search, filters, grouping, the pivot, and which groups, parent rows and row details are open are kept in the URL, so a view can be shared and the back button works. Pass `urlState={false}` for a table in a dialog.
+
+**Groups inside groups.** Rows can be grouped by more than one column: the toolbar has "Group by" and "Then by", and a column's menu offers "Then group by this column" for deeper levels. Each level has its own heading with its count and totals; closing a group hides the groups inside it. A table can start that way with `options: { by: ["region", "channel"] }` on `grouping`.
+
+**A pivot by several columns.** Either side of a pivot can name two columns ("Then down the side", "Then across the top"): every combination of their values that has rows is a line or a column of its own (`North / Web`).
+
+**Rows loaded when their parent is opened.** When the API has an endpoint for the rows under a row (`GET /accounts/{id}/children`), a table with `tree` loads them through it the first time a parent is opened: `options: { load: "/accounts/{id}/children", hasChildren: "hasChildren" }`. `hasChildren` names the field that says whether a row has any (a boolean or a count); without it every row can be opened. The generator writes both when it finds the endpoint.
+
+**Totals from the API.** When a list's answer carries totals for the whole list (an object named `totals`, `sums` or `aggregates` beside the rows, by field name), the totals row shows those, and a paged table then shows a real total, not the sum of one page. Set `response.totalsPath` in the table's api file for another name.
 
 **Cells:** `text`, `number`, `money`, `date`, `datetime`, `badge` (enums), `boolean`, `email`, `link`, `list`. A list of references (`tags: [{ id, name }]`) or of plain values gets a `list` column: the names side by side, the first three and a count of the rest, all of them in the tooltip and in the CSV export. Text is always escaped, and links only follow `http`, `https`, `mailto` and `tel`.
 
@@ -339,6 +353,13 @@ import { options } from "@/ftg/options.gen";
 - **What is left is named once.** For a field with no list endpoint in the spec, the command prints the names with the lines to paste (`DATA_SOURCES_TO_REGISTER`); `ftg validate` warns about exactly those and no others.
 
 Forms generated before 0.11.0 keep the names they have (`roles.options` for a list of IDs); only newly generated ones follow the one rule.
+
+## Editing rows, further
+
+- **Arrow keys move between the cells being edited.** Up and down go to the same column of the next row. Left and right move on once the caret is at the edge of the text. Alt with an arrow always moves, also out of a dropdown or a date.
+- **A conflict asks whose version stays.** When the API answers `409` or `412` to a row save, the table says so and offers "Load the latest" (what was typed is dropped) and, when the endpoint has a paired `GET`, "Save mine anyway": the row is read again and what was typed is saved on top of it, against the version it has now.
+- **One request for a batch.** When the spec has a `PATCH` or `PUT` on the list's own path whose body is a list of rows (bare, or under one key), "Edit rows" saves all changed rows through it in one request: each row with its ID, what changed and what must always be sent. The API takes all or none; errors it reports per row (`items[2].price`) land on that row's cell. Without such an endpoint rows are saved one by one, as before.
+- **Leaving with unsaved changes** makes the browser ask first, for a row being edited and for rows changed in a batch. A form does the same with `warnOnLeave` (`<UpdateUserForm warnOnLeave />`).
 
 ## What a form sends
 
@@ -740,4 +761,4 @@ npm run build     # tsup → dist/
 
 ## Not built yet
 
-Searching inside a filter of a table or a list of several records (those load one page of choices). Within stage 4: a pivot by more than one column each way, a pivot worked out by the server, one request for a whole batch (rows are saved one by one), and a warning before leaving the page with unsaved changes. Within stage 3: moving between cells with the arrow keys, a "reload or overwrite" choice on a conflict; in a grid of lines, rules per line (`visibleWhen`), reordering lines by dragging, and a list inside a line. Within stage 2: grouping by more than one column, grouping and totals calculated by the server, children loaded when a parent is opened, and which groups, parents and details are open is not kept in the URL. Also: a shared-package target in monorepos, `ftg api diff` and `ftg doctor`. For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md).
+Searching inside a filter of a table or a list of several records (those load one page of choices). Grouping and a pivot worked out by the server: both need every row in the browser today, so they are offered only for endpoints that return the whole list (totals can come from the API). More than two columns per side of a pivot from the toolbar (the address takes any number). Also: a shared-package target in monorepos, `ftg api diff` and `ftg doctor`. For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md).

@@ -69,6 +69,10 @@ export function lineColumns(resource: string, name: string, fields: Record<strin
       });
     }
     if (field.relation) column.dataSource = dataSourceName(sub);
+    // A list inside a line is described the same way, one level down.
+    if (field.type === "array" && field.items?.type === "object" && (widget.name === "repeater" || widget.name === "line-items")) {
+      column.columns = lineColumns(resource, `${name}.${sub}`, field.items.fields ?? {}, say, prefer, (hints[sub] as { inner?: typeof hints } | undefined)?.inner);
+    }
     const options = widget.options?.(sub, field);
     if (options) column.options = options;
     return column;

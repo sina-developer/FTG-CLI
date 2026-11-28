@@ -150,6 +150,9 @@ A request field that is a list of objects (invoice lines, order items) is genera
 - A column is a field view of one field of a line. `compute` (`product` or `sum` of other columns) makes it read-only; it is sent only when the API has a field of that name.
 - `aggregate` (`sum`, `avg`, `min`, `max`, `count`) puts a total under the column.
 - Errors show on their own cell, after the first submit.
+- Rules per line go on the column: `visibleWhen`, `disabledWhen`, `requiredWhen`, with conditions that read fields of the same line (`{ field: "kind", op: "eq", value: "other" }`). A hidden cell is neither checked nor sent.
+- `options: { reorder: true }` on the field lets the user move lines up and down.
+- A list inside a line: the outer list is a `repeater`, and the inner list's column has `columns` of its own.
 
 ## Edit forms
 
@@ -165,6 +168,7 @@ A request field that is a list of objects (invoice lines, order items) is genera
 | `initial` | The record to edit, in the shape the API returns it |
 | `onSuccess(result, payload)` | After a successful save: navigate, toast, invalidate queries |
 | `onSubmit(payload)` | Replaces the built-in request. Throw `FtgSubmitError(status, body)` to put server errors on fields |
+| `warnOnLeave` | Makes the browser ask before the page is closed or reloaded with something typed and not saved |
 | `onCancel` | Shows a Cancel button |
 | `deniedFallback` | Shown when the user may not use the form |
 | `className` | On the `<form>` |

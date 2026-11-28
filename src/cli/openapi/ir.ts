@@ -498,6 +498,20 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
             if (subField.relation || sub in lineRead) lineToForm.push(...(subExtra.toForm ?? []));
           }
           lineToWrite.push(...(subExtra.toWrite ?? []));
+          // A list inside a line: the same clean-up for the fields of each of its items.
+          if (subField.type === "array" && subField.items?.type === "object") {
+            const innerRead = lineRead[sub]?.items?.fields ?? {};
+            const innerToForm: TransformStep[] = [];
+            const innerToWrite: TransformStep[] = [];
+            for (const [deep, deepField] of Object.entries(subField.items.fields ?? {})) {
+              const deepExtra = pickWidget(deepField, deep, undefined, prefer).transforms?.(deep, deepField) ?? {};
+              if (kind !== "create" && deep in innerRead) innerToForm.push({ kind: "copy", field: deep }, ...(deepExtra.toForm ?? []));
+              innerToWrite.push(...(deepExtra.toWrite ?? []));
+              if (deepField.type !== "boolean") innerToWrite.push({ kind: "emptyToNull", field: deep, ...(deepField.nullable ? { nullable: true } : {}), ...(deepField.required ? { required: true } : {}) });
+            }
+            if (kind !== "create" && sub in lineRead) lineToForm.push({ kind: "items", field: sub, steps: innerToForm });
+            lineToWrite.push({ kind: "items", field: sub, steps: innerToWrite });
+          }
           if (subField.type !== "boolean") {
             lineToWrite.push({ kind: "emptyToNull", field: sub, ...(subField.nullable ? { nullable: true } : {}), ...(subField.required ? { required: true } : {}) });
           }

@@ -64,6 +64,11 @@ export type TableViewState = {
   group: string;
   /** The pivot on screen, as `rows~columns~value`; "" for the plain table. Only with the `pivot` feature. */
   pivot: string;
+  /**
+   * Which groups, parent rows and row details the user opened or closed, so a link or the back
+   * button brings the same view. Written by the table; read it with `runtime.openState`.
+   */
+  open: string;
 };
 
 export type TablePatch = Partial<Omit<TableViewState, "filters" | "columns">> & { filters?: Record<string, string>; columns?: Record<string, string> };
@@ -117,8 +122,10 @@ export type TableRuntime = {
   total?: number;
   /** How many paged items are on this page: top-level rows in a tree, `rows.length` otherwise. */
   pageRows: number;
-  /** The column the rows are grouped by right now; "" when not grouped. */
+  /** The column the rows are grouped by right now; "" when not grouped. With several, the first. */
   groupBy: string;
+  /** Every column the rows are grouped by, outermost first. Set `state.group` to their names joined by commas. */
+  groupBys?: string[];
   /** Columns the user can group by. Empty without the `grouping` feature. */
   groupableColumns: ColumnView[];
   /** Number of groups on screen; undefined when not grouped. */

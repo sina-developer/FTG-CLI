@@ -348,7 +348,7 @@ describe("editing many rows at once", () => {
     // The saved row is back to a plain change-free row; the other two keep what was typed.
     expect(box(0, "First name").value).toBe("Sarah");
     expect(box(1, "First name").value).toBe("Omidreza");
-    expect(rowOf(1).querySelector("[data-ftg-row-error]")?.getAttribute("aria-label")).toBe("Someone else changed this record. Reload and try again.");
+    expect(rowOf(1).querySelector("[data-ftg-row-error]")?.getAttribute("aria-label")).toBe("Someone else changed this row while you were editing it.");
     expect(within(rowOf(2).querySelector('[data-ftg-edit="email"]') as HTMLElement).getByRole("alert").textContent).toBe("Already in use");
     expect(rowOf(0).querySelector("[data-ftg-row-error]")).toBeNull();
 

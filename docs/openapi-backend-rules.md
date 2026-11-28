@@ -160,6 +160,9 @@ A list that can be long gets a search box in forms when its endpoint both pages 
 - Sortable fields are listed as an `enum` on the sort parameter.
 - Filter parameters are typed (enum filters use the enum schema).
 - Every list response uses the same envelope (`<Resource>Page`) with the rows and the total or next cursor in the same place.
+- **Totals over the whole list** go in the envelope too, as an object named `totals` with one number per field (`totals: { amount: 91250 }`). A paged table can then show a real total; without it only the page on screen can be added up.
+- **A tree that is too big to return at once:** return the top-level rows from the list, and the rows under one row from `GET /<resources>/{id}/children`. A field that says whether a row has any (`hasChildren`, or a `childCount`) lets the table show an arrow only where there is something to open.
+- **Saving many rows at once:** a `PATCH` (or `PUT`) on the list's own path whose body is a list of rows, each with its `id` and the fields to change, bare or under one key (`{ items: [...] }`). Take all of them or none, and report errors with the row's position in the path (`items[2].price`). Tables then save a batch in one request.
 
 **Validation errors.** One error schema for every `400`/`422` response, with field paths that match the request body:
 

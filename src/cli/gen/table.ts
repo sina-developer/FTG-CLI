@@ -283,12 +283,17 @@ export function buildTableView(ir: ListIR, feature: string, featureNames: string
   }
   if (edited && edit) Object.assign(messages, edit.messages);
   const tree = chosen("tree") ? detectTree(ir.model, ir.query.rowId) : undefined;
+  // Where to load the rows under a row, and the field that says whether a row has any.
+  const countField = ["hasChildren", "childCount", "childrenCount", "children_count", "has_children"].find((key) => ir.model.fields[key]);
+  const lazyTree = ir.query.children ? { load: ir.query.children.path, ...(countField ? { hasChildren: countField } : {}) } : {};
   const optionsFor = (name: string): Record<string, unknown> | undefined => {
     if (name === "virtual-scroll") return { height: 560 };
     // Where the form for a new record is. The same shape as the Edit action's page.
     if (name === "create") return { to: `${ir.path}/new` };
     // Where the children are, and how many levels are open at the start.
-    if (name === "tree" && tree) return { ...tree, expand: 1 };
+    if (name === "tree" && tree) return { ...tree, expand: 1, ...lazyTree };
+    // No children inside the rows: they come from their own endpoint, when a parent is opened.
+    if (name === "tree" && ir.query.children) return { children: "children", expand: 0, ...lazyTree };
     // A parent row usually already holds the sum of its children.
     if (name === "totals" && tree) return { of: "roots" };
     return undefined;

@@ -3,7 +3,7 @@ import type { FieldDef, ModelDef } from "../../core/types";
 import { SCHEMA_FORMAT } from "../../core/version";
 import { CliError } from "../util/output";
 import { camel } from "../util/paths";
-import { convert, operationsOf, shapeFields, successResponse, type Diagnostic, type FieldHints } from "./ir";
+import { convert, jsonSchemaOf, operationsOf, shapeFields, successResponse, type Diagnostic, type FieldHints } from "./ir";
 import { deref, type Json, type LoadedSpec } from "./load";
 
 const PAGE_PARAMS = ["page", "pageNumber", "pageIndex", "page_number", "p"];
@@ -12,6 +12,7 @@ const OFFSET_PARAMS = ["offset", "skip"];
 const LIMIT_PARAMS = ["limit", "take", "size"];
 const SORT_PARAMS = ["sort", "sortBy", "orderBy", "order_by", "ordering", "order"];
 const SEARCH_PARAMS = ["q", "search", "query", "keyword", "term"];
+const TOTALS_KEYS = ["totals", "sums", "aggregates"];
 const TOTAL_KEYS = ["total", "totalElements", "totalCount", "totalItems", "count", "total_count"];
 
 export type ListIR = {
@@ -91,6 +92,7 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
   let itemsPath = "";
   let itemSchema: unknown;
   let totalPath: string | undefined;
+  let totalsPath: string | undefined;
   if (envelope.node.type === "array" || envelope.node.items) {
     itemSchema = envelope.node.items;
   } else {
@@ -103,6 +105,8 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
       }
     }
     totalPath = TOTAL_KEYS.find((key) => key in properties);
+    // Totals over the whole list, worked out by the API: an object beside the rows.
+    totalsPath = TOTALS_KEYS.find((key) => key in properties && (deref(doc, properties[key]).node.type === "object" || deref(doc, properties[key]).node.properties));
   }
   if (!itemSchema) {
     throw new CliError({
@@ -207,13 +211,29 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
 
   // ---- the rest of the entity's endpoints
   const itemPath = all.filter((entry) => entry.path.startsWith(`${path}/{`) && /^\/\{[^}]+\}$/.test(entry.path.slice(path.length)));
+  const rowId = "id" in item.fields ? "id" : (Object.entries(item.fields).find(([, field]) => field.format === "uuid")?.[0] ?? Object.keys(item.fields)[0] ?? "id");
   const remover = itemPath.find((entry) => entry.method === "delete");
+  // The rows under one row, as a list of their own: what a tree loads when a parent is opened.
+  const below = all.find((entry) => entry.method === "get" && entry.path.startsWith(`${path}/{`) && /^\/\{[^}]+\}\/(children|items|nodes)$/.test(entry.path.slice(path.length)) && entry.op.operationId);
+  // Several rows saved in one request: PATCH or PUT on the list itself, whose body is a list of rows (bare, or under one key).
+  let bulkUpdate: QueryDef["bulkUpdate"];
+  for (const entry of all) {
+    if (entry.path !== path || (entry.method !== "patch" && entry.method !== "put") || !entry.op.operationId) continue;
+    const body = deref(doc, jsonSchemaOf(doc, entry.op.requestBody)).node;
+    const isRows = (schema: unknown) => {
+      const node = deref(doc, schema).node;
+      return (node.type === "array" || Boolean(node.items)) && rowId in ((deref(doc, node.items).node.properties ?? {}) as Json);
+    };
+    const key = isRows(body) ? "" : Object.keys((body.properties ?? {}) as Json).find((name) => isRows(((body.properties ?? {}) as Json)[name]));
+    if (key === undefined) continue;
+    bulkUpdate = { operationId: String(entry.op.operationId), method: entry.method === "put" ? "PUT" : "PATCH", path: entry.path, itemsPath: key };
+    if (entry.method === "patch") break;
+  }
   const creator = all.find((entry) => entry.path === path && entry.method === "post" && entry.op.operationId);
   const editable = itemPath.some((entry) => entry.method === "put" || entry.method === "patch");
   // A row edited in a table is saved through PATCH when the API has one (only the changed cells are sent), through PUT otherwise.
   const updater = [itemPath.find((entry) => entry.method === "patch"), itemPath.find((entry) => entry.method === "put")].find((entry) => entry?.op.operationId);
 
-  const rowId = "id" in item.fields ? "id" : (Object.entries(item.fields).find(([, field]) => field.format === "uuid")?.[0] ?? Object.keys(item.fields)[0] ?? "id");
   if (!("id" in item.fields)) {
     warn("ROW_ID_ASSUMED", `The rows of "${operationId}" have no "id" field; "${rowId}" is used to tell rows apart.`, "Set rowId in the table's api file if another field identifies a row.");
   }
@@ -230,9 +250,11 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
     ...(sort ? { sort } : {}),
     filters,
     ...(searchParam ? { search: { param: searchParam.name } } : {}),
-    response: { ...(envelope.name ? { schema: envelope.name } : {}), itemsPath, ...(totalPath ? { totalPath } : {}) },
+    response: { ...(envelope.name ? { schema: envelope.name } : {}), itemsPath, ...(totalPath ? { totalPath } : {}), ...(totalsPath ? { totalsPath } : {}) },
     rowId,
     ...(remover ? { remove: { operationId: String(remover.op.operationId), path: remover.path } } : {}),
+    ...(below ? { children: { operationId: String(below.op.operationId), path: below.path } } : {}),
+    ...(bulkUpdate ? { bulkUpdate } : {}),
     ...(creator ? { create: { operationId: String(creator.op.operationId), path: creator.path } } : {}),
     ...(updater ? { update: { operationId: String(updater.op.operationId), method: updater.method === "put" ? ("PUT" as const) : ("PATCH" as const), path: updater.path } } : {}),
   };

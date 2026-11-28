@@ -66,14 +66,18 @@ export const listUsersTable = defineTable({
 | `virtual-scroll` | One long scrolling list; a paged API is loaded as the user scrolls. `options: { height: 560 }` | Conflicts with `pagination` |
 | `row-count` | "135 rows" | — |
 | `totals` | A totals row | A column with `aggregate`. `options: { of: "roots" \| "leaves" \| "all" }` in a tree |
-| `grouping` | "Group by" menu, collapsible groups with counts and totals. `options: { by, collapsed }` | The whole list (an unpaged endpoint) and a column with `groupable: true` |
-| `tree` | Rows nested under parents. `options: { children: "children" }` or `{ parent: "parentId" }`, `expand: 1` | Rows that hold their children or name their parent. Conflicts with `grouping`, `pivot` |
-| `pivot` | A summary view: one column down the side, one across the top. `options: { on, rows, columns, value }` | The whole list and two `groupable` columns |
+| `grouping` | "Group by" and "Then by" menus, collapsible groups with counts and totals, one level inside the other. `options: { by: "status" or ["region", "status"], collapsed }` | The whole list (an unpaged endpoint) and a column with `groupable: true` |
+| `tree` | Rows nested under parents. `options: { children: "children" }` or `{ parent: "parentId" }`, `expand: 1`. With `load: "/accounts/{id}/children"` (and `hasChildren: "<field>"`) a parent's rows are fetched when it is first opened | Rows that hold their children or name their parent, or an endpoint for the rows under a row (`query.children`). Conflicts with `grouping`, `pivot` |
+| `pivot` | A summary view: one column down the side, one across the top; either side can name two (`rows: ["region", "channel"]`). `options: { on, rows, columns, value }` | The whole list and two `groupable` columns |
 | `row-expand` | A panel under a row. `options: { columns: [...], slot: "user.history", height }` | — |
 | `row-edit` | A pencil per row; cells become inputs | A `PUT` or `PATCH` endpoint for one row. Conflicts with `batch-edit` |
-| `batch-edit` | "Edit rows": every row is inputs; changes are reviewed and saved together | Same as `row-edit` |
+| `batch-edit` | "Edit rows": every row is inputs; changes are reviewed and saved together, in one request when the API has an endpoint for that (`query.bulkUpdate`), one by one otherwise | Same as `row-edit` |
 
-Why some are refused: grouping, pivot and totals of a paged endpoint would describe one page as if it were everything. The CLI says so (`TABLE_FEATURE_UNAVAILABLE`); tell the user rather than computing over a single page. (`totals` is allowed on a paged endpoint and labels itself "Total of this page".)
+Why some are refused: grouping, pivot and totals of a paged endpoint would describe one page as if it were everything. The CLI says so (`TABLE_FEATURE_UNAVAILABLE`); tell the user rather than computing over a single page. (`totals` is allowed on a paged endpoint and labels itself "Total of this page", unless the API returns totals for the whole list: `query.response.totalsPath`.)
+
+Read from the spec into the table's `*.api.gen.ts`, never to be written by hand there: `create` (a `POST` on the list), `children` (the rows under a row), `bulkUpdate` (a `PATCH`/`PUT` on the list with a list of rows), `response.totalsPath`. To set one the spec does not show, use the override file (`<feature>.api.ts`).
+
+While editing, arrow keys move between cells (Alt with an arrow always moves). A `409`/`412` on a row save offers "Load the latest" and "Save mine anyway". Unsaved changes make the browser ask before the page is left. Which groups, parents and details are open is part of the URL.
 
 Any table with more than 200 rows to draw windows itself, with or without `virtual-scroll`.
 

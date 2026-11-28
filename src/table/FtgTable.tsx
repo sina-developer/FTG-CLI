@@ -11,7 +11,7 @@ import {
   type ColumnDef,
   type Updater,
 } from "@tanstack/react-table";
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { cellMetaByName } from "../cells/metas";
 import { actionAllowed, allows, cellAllowed, columnAllowed, fieldDecision, recordCapabilities, rowActionAllowed, surfaceAllowed, type AccessDef } from "../core/access";
 import { initialValues } from "../core/form-values";
@@ -26,10 +26,11 @@ import { buildPayload, defaultValidationErrors, mapServerErrors } from "../form/
 import { useColumnOptions } from "../widgets/options";
 import { tableFeatureMetaByName } from "../table-features/metas";
 import type { TableFeatureSlot, TableRuntime } from "../table-features/types";
-import { COUNT, defaultPivot, formatPivot, parsePivot } from "./pivot";
+import { COUNT, defaultPivot, formatPivot, parsePivot, pivotColumns } from "./pivot";
 import { defaultPreferences, isDefault, loadPreferences, savePreferences, type TablePreferences } from "./preferences";
 import { buildRequestPath, canSort, getPath, processInBrowser, readRows, rowMatcher, rowSorter, sortParts, type Row, type TableQueryState } from "./query";
-import { buildDisplay, buildForest, entryAt, filterForest, flattenForest, groupRows, measure, pivotRows, replaceRow, sortForest, summarize, type DisplayEntry, type FlatNode, type Group, type Summary } from "./rows";
+import { formatOpen, parseOpen } from "./state";
+import { attachChildren, buildDisplay, buildForest, entryAt, filterForest, flattenForest, groupNested, measure, pivotRows, replaceRow, sortForest, summarize, type DisplayEntry, type FlatNode, type Group, type Summary } from "./rows";
 import { useLocalTableState, useUrlTableState, type SetTableState } from "./state";
 
 export type FtgTableProps = {
@@ -183,6 +184,11 @@ function TableView({ table, params, className, state, setState, access, can }: G
   const treeOptions = optionsOf("tree");
   const treeChildren = typeof treeOptions.children === "string" ? treeOptions.children : undefined;
   const treeParent = typeof treeOptions.parent === "string" ? treeOptions.parent : undefined;
+  // Children that are not in the list come from here when their parent is opened (a URL template filled from the row).
+  const treeLoad = typeof treeOptions.load === "string" && treeOptions.load !== "" ? treeOptions.load : undefined;
+  const treeHas = typeof treeOptions.hasChildren === "string" ? treeOptions.hasChildren : undefined;
+  /** What was loaded that way, by the parent's ID. */
+  const [fetched, setFetched] = useState<Record<string, Row[] | "loading">>({});
   const expandable = has("row-expand");
   const expandOptions = optionsOf("row-expand");
   const totalsOn = has("totals");
@@ -222,19 +228,23 @@ function TableView({ table, params, className, state, setState, access, can }: G
     enabled: infinite,
   });
 
-  const groupColumn = groupableColumns.find((column) => column.name === state.group);
+  // One column, or several separated by commas: each group is then split again by the next.
+  const groupNames = [...new Set(state.group.split(","))].filter((name) => groupableColumns.some((column) => column.name === name)).join(",");
+  const groupColumns = useMemo(() => (groupNames === "" ? [] : groupNames.split(",").map((name) => groupableColumns.find((column) => column.name === name) as ColumnView)), [groupNames, groupableColumns]);
+  const groupColumn = groupColumns[0];
   // A pivot, like grouping, needs every row; and it summarizes a flat list.
   const pivotFeature = enabled.has("pivot") && inBrowser && !treeOn;
   const pivotDimensions = useMemo(() => (pivotFeature ? table.columns.filter((column) => column.groupable) : []), [pivotFeature, table.columns]);
   const pivotMeasures = useMemo(() => (pivotFeature ? table.columns.filter((column) => column.aggregate) : []), [pivotFeature, table.columns]);
   const pivotChoice = (() => {
     const wanted = pivotFeature ? parsePivot(state.pivot) : undefined;
-    const down = wanted ? pivotDimensions.find((column) => column.name === wanted.rows) : undefined;
-    const across = wanted ? pivotDimensions.find((column) => column.name === wanted.columns) : undefined;
+    const sideOf = (names: string) => pivotColumns(names).map((name) => pivotDimensions.find((column) => column.name === name));
+    const down = wanted ? sideOf(wanted.rows) : [];
+    const across = wanted ? sideOf(wanted.columns) : [];
     const measure = wanted ? pivotMeasures.find((column) => column.name === wanted.value) : undefined;
-    // What a link names but the table (or this user) does not have shows the plain table.
-    if (!wanted || !down || !across || down === across || (wanted.value !== COUNT && !measure)) return undefined;
-    return { rows: down, columns: across, measure };
+    // What a link names but the table (or this user) does not have shows the plain table. A column cannot be on both sides.
+    if (!wanted || down.length === 0 || across.length === 0 || [...down, ...across].some((column) => !column) || down.some((column) => across.includes(column)) || (wanted.value !== COUNT && !measure)) return undefined;
+    return { rows: down as ColumnView[], columns: across as ColumnView[], measure, key: `${wanted.rows}~${wanted.columns}` };
   })();
   type Loaded = {
     /** The rows the table holds, in drawing order; rows of closed groups and parents included. */
@@ -261,7 +271,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
       total = read.total;
     }
     if (treeOn) {
-      let forest = buildForest(source, { children: treeChildren, parent: treeParent }, query.rowId);
+      let forest = buildForest(attachChildren(source, { children: treeChildren, parent: treeParent }, query.rowId, fetched), { children: treeChildren, parent: treeParent }, query.rowId);
       let matchingNodes: FlatNode[] | undefined;
       if (inBrowser) {
         // A parent stays when anything under it matches; each level is sorted among itself.
@@ -282,19 +292,19 @@ function TableView({ table, params, className, state, setState, access, can }: G
       const processed = processInBrowser(table, source, state, pagesInBrowser && !groupColumn);
       if (groupColumn) {
         const sort = sortParts(state.sort);
-        const groups = groupRows(processed.all, groupColumn, sort?.field === groupColumn.name && sort.direction === "desc");
-        const ordered = groups.flatMap((group) => group.rows);
+        const groups = groupNested(processed.all, groupColumns, (column) => sort?.field === column.name && sort.direction === "desc");
+        const ordered = groups.flatMap((group) => (group.leaf === false ? [] : group.rows));
         return { rows: ordered.length > 0 ? ordered : noRows, total: processed.total, matching: processed.all, pageRows: ordered.length, groups };
       }
       return { rows: processed.rows.length > 0 ? processed.rows : noRows, total: processed.total, matching: processed.all, pageRows: processed.rows.length };
     }
     const list = source.length > 0 ? source : noRows;
     return { rows: list, total, matching: list, pageRows: list.length };
-  }, [infinite, inBrowser, pagesInBrowser, treeOn, treeChildren, treeParent, groupColumn, many.data, single.data, query, table, state]);
+  }, [infinite, inBrowser, pagesInBrowser, treeOn, treeChildren, treeParent, fetched, groupColumns, many.data, single.data, query, table, state]);
   const { rows, total } = loaded;
-  const pivotDown = pivotChoice?.rows;
-  const pivotAcross = pivotChoice?.columns;
-  const pivot = useMemo(() => (pivotDown && pivotAcross ? pivotRows(loaded.matching, pivotDown, pivotAcross) : undefined), [loaded.matching, pivotDown, pivotAcross]);
+  const pivotKey = pivotChoice?.key;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pivot = useMemo(() => (pivotChoice ? pivotRows(loaded.matching, pivotChoice.rows, pivotChoice.columns) : undefined), [loaded.matching, pivotKey]);
   const ids = useMemo(() => rows.map((row, index) => String(row[query.rowId] ?? index)), [rows, query.rowId]);
   const loading = infinite ? many.isPending : single.isPending;
   const fetching = infinite ? many.isFetching : single.isFetching;
@@ -451,6 +461,8 @@ function TableView({ table, params, className, state, setState, access, can }: G
   const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
   const [batchSaving, setBatchSaving] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  /** The row being edited was changed by someone else: the user is asked whose version stays. */
+  const [conflict, setConflict] = useState(false);
   const editOptions = useColumnOptions(editViews, editFields, dataSources, t, editing !== null || batchOn);
   const registry = useMemo(() => ({ widgets, dataSources, metas: widgetMeta }), [widgets, dataSources, widgetMeta]);
   /** The request field a column edits: the one of the same name, or the ID behind a reference it shows. */
@@ -513,7 +525,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
   };
   const editIdOf = (rowId: string, name: string) => (batchOn ? `${editPrefix}-${rowId}-${name}` : `${editPrefix}-${name}`);
   /** Sends one draft. Returns the saved row, or what went wrong. */
-  const sendDraft = async (draft: RowDraft, payload: Record<string, unknown>): Promise<{ saved: true } | { saved: false; fields: Record<string, string>; message?: string }> => {
+  const sendDraft = async (draft: RowDraft, payload: Record<string, unknown>): Promise<{ saved: true } | { saved: false; fields: Record<string, string>; message?: string; conflict?: boolean }> => {
     if (!edit || !api) return { saved: false, fields: {}, message: t("ftg.form.submitFailed") };
     const operation = edit.operation;
     try {
@@ -531,7 +543,9 @@ function TableView({ table, params, className, state, setState, access, can }: G
         const mapped = mapServerErrors(response.data, convention, editViews.map((view) => view.name));
         return { saved: false, fields: mapped.fields, message: mapped.form.join(" ") || (Object.keys(mapped.fields).length === 0 ? t("ftg.form.submitFailed") : undefined) };
       }
-      return { saved: false, fields: {}, message: t(response.status === 409 || response.status === 412 ? "ftg.form.conflict" : "ftg.form.submitFailed") };
+      // Someone else saved this row in the meantime: the user decides whose version stays.
+      if (response.status === 409 || response.status === 412) return { saved: false, fields: {}, message: t("ftg.table.conflict"), conflict: true };
+      return { saved: false, fields: {}, message: t("ftg.form.submitFailed") };
     } catch (error) {
       console.error(error);
       return { saved: false, fields: {}, message: t("ftg.form.submitFailed") };
@@ -561,16 +575,53 @@ function TableView({ table, params, className, state, setState, access, can }: G
     setNotice(undefined);
     setReviewing(true);
   };
-  /** Saves the changed rows one after another. A row that fails stays as it was typed, with the reason. */
+  /**
+   * Saves every changed row in one request, through the endpoint the API has for that. The API
+   * takes all of them or none; errors it reports per row (`items.2.price`) go to that row's cells.
+   */
+  const sendBatch = async (list: RowDraft[]): Promise<{ saved: number; failed: Record<string, RowDraft> }> => {
+    const bulk = query.bulkUpdate as NonNullable<typeof query.bulkUpdate>;
+    const everyRow = (message: string) => ({ saved: 0, failed: Object.fromEntries(list.map((draft) => [draft.id, { ...draft, rowError: message }])) });
+    if (!edit || !api) return everyRow(t("ftg.form.submitFailed"));
+    const items = list.map((draft) => ({ ...checkDraft(draft).payload, [query.rowId]: draft.original[query.rowId] }));
+    try {
+      const response = await api.request({ method: bulk.method, path: rowPath(bulk.path, {}, query.rowId, params), body: bulk.itemsPath === "" ? items : { [bulk.itemsPath]: items } });
+      if (response.status >= 200 && response.status < 300) return { saved: list.length, failed: {} };
+      const convention = api.conventions?.validationErrors ?? defaultValidationErrors;
+      const entries = convention.errorsPath.split(".").reduce<unknown>((node, part) => (node !== null && typeof node === "object" ? (node as Row)[part] : undefined), response.data);
+      const failed: Record<string, RowDraft> = {};
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        if (entry === null || typeof entry !== "object") continue;
+        // "items.2.price", "items[2].price" and "2.price" all name the price of the third row sent.
+        const at = /(?:^|\.)(\d+)\.([^.]+)$/.exec(String((entry as Row)[convention.fieldKey] ?? "").replace(/\[(\d+)\]/g, ".$1"));
+        const draft = at ? list[Number(at[1])] : undefined;
+        const message = String((entry as Row)[convention.messageKey] ?? "");
+        if (!draft || !at || !message) continue;
+        const before = failed[draft.id] ?? draft;
+        failed[draft.id] = { ...before, errors: { ...before.errors, [at[2] as string]: message } };
+      }
+      // Nothing was saved: rows without an error of their own stay marked too, with the reason.
+      const reason = t(Object.keys(failed).length > 0 ? "ftg.table.batchNoneSaved" : response.status === 409 || response.status === 412 ? "ftg.table.conflict" : "ftg.form.submitFailed");
+      for (const draft of list) failed[draft.id] ??= { ...draft, rowError: reason };
+      return { saved: 0, failed };
+    } catch (error) {
+      console.error(error);
+      return everyRow(t("ftg.form.submitFailed"));
+    }
+  };
+  /** Saves the changed rows: in one request when the API has an endpoint for that, one after another otherwise. A row that fails stays as it was typed, with the reason. */
   const commitBatch = async () => {
     setReviewing(false);
     setBatchSaving(true);
-    const failed: Record<string, RowDraft> = {};
+    let failed: Record<string, RowDraft> = {};
     let saved = 0;
-    for (const draft of Object.values(drafts)) {
-      const result = await sendDraft(draft, checkDraft(draft).payload);
-      if (result.saved) saved += 1;
-      else failed[draft.id] = { ...draft, errors: result.fields, rowError: result.message };
+    if (query.bulkUpdate) ({ saved, failed } = await sendBatch(Object.values(drafts)));
+    else {
+      for (const draft of Object.values(drafts)) {
+        const result = await sendDraft(draft, checkDraft(draft).payload);
+        if (result.saved) saved += 1;
+        else failed[draft.id] = { ...draft, errors: result.fields, rowError: result.message };
+      }
     }
     setBatchSaving(false);
     setDrafts(failed);
@@ -627,8 +678,98 @@ function TableView({ table, params, className, state, setState, access, can }: G
     if (Object.keys(result.fields).length > 0) showEditErrors(draft, result.fields, result.message ? [result.message] : []);
     else {
       setNotice(result.message);
+      setConflict(result.conflict === true);
       setEditing((current) => (current ? { ...current, saving: false } : current));
     }
+  };
+  /** After a conflict: drop what was typed and show the row as it is now. */
+  const reloadConflict = async () => {
+    setConflict(false);
+    setNotice(undefined);
+    setEditing(null);
+    await queryClient.invalidateQueries({ queryKey: ["ftg", query.api, query.entity] });
+  };
+  /** After a conflict: read the row as it is now, put what was typed on top of it, and save that. */
+  const overwriteConflict = async () => {
+    const draft = editing;
+    const read = edit?.operation.readOperation;
+    if (!draft || !edit || !api || !read) return;
+    setEditing((current) => (current ? { ...current, saving: true } : current));
+    try {
+      const response = await api.request({ method: "GET", path: rowPath(read.path, draft.original, query.rowId, params) });
+      if (response.status < 200 || response.status >= 300 || response.data === null || typeof response.data !== "object") throw new Error(`Request failed with status ${response.status}`);
+      const latest = response.data as Row;
+      const before = baseDraft(draft.original, draft.id)?.values ?? {};
+      const now = initialValues(editViews, edit.operation, latest, transforms, widgetMeta);
+      // What this user typed wins; everything else, the version it is saved against included, is the latest.
+      const mine = Object.fromEntries(Object.entries(draft.values).filter(([name, value]) => !same(value, before[name])));
+      const values = { ...now, ...mine };
+      const checked = buildPayload(edit.operation, undefined, values, transforms, draft.locked, now);
+      const result = await sendDraft({ ...draft, original: latest, values }, checked.payload);
+      if (result.saved) {
+        setConflict(false);
+        setNotice(undefined);
+        setEditing(null);
+        await queryClient.invalidateQueries({ queryKey: ["ftg", query.api, query.entity] });
+        return;
+      }
+      setNotice(result.message);
+      setConflict(result.conflict === true);
+      setEditing((current) => (current ? { ...current, original: latest, values, saving: false, errors: result.fields } : current));
+    } catch (error) {
+      console.error(error);
+      setNotice(t("ftg.form.submitFailed"));
+      setEditing((current) => (current ? { ...current, saving: false } : current));
+    }
+  };
+
+  // ---- leaving with unsaved changes
+  const unsaved = Object.keys(drafts).length > 0 || Boolean(editing && !same(editing.values, baseDraft(editing.original, editing.id)?.values));
+  useEffect(() => {
+    if (!unsaved) return;
+    // The browser asks before the page is closed or reloaded with typed changes that were not saved.
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+
+  // ---- arrow keys between the cells being edited
+  const moveBetweenCells = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!(editing || batchOn) || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const { key } = event;
+    if (key !== "ArrowUp" && key !== "ArrowDown" && key !== "ArrowLeft" && key !== "ArrowRight") return;
+    const target = event.target as HTMLElement;
+    const cell = target.closest("td");
+    const line = cell?.parentElement;
+    if (!cell || !line) return;
+    // In a box of text the arrows belong to the text until the caret is at its edge. Anywhere else (a dropdown,
+    // a date) they belong to the control: Alt with an arrow always moves.
+    const text = target instanceof HTMLInputElement && ["text", "search", "email", "tel", "url"].includes(target.type);
+    const vertical = key === "ArrowUp" || key === "ArrowDown";
+    if (!event.altKey) {
+      if (!text) return;
+      if (!vertical) {
+        const box = target as HTMLInputElement;
+        const forward = (key === "ArrowRight") !== (direction === "rtl");
+        if (box.selectionStart !== box.selectionEnd || box.selectionStart !== (forward ? box.value.length : 0)) return;
+      }
+    }
+    const control = (within: Element | null | undefined) => within?.querySelector<HTMLElement>('input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button[role="combobox"]:not([disabled])') ?? undefined;
+    let next: HTMLElement | undefined;
+    if (vertical) {
+      const index = [...line.children].indexOf(cell);
+      for (let other = key === "ArrowDown" ? line.nextElementSibling : line.previousElementSibling; other && !next; other = key === "ArrowDown" ? other.nextElementSibling : other.previousElementSibling) next = control(other.children[index]);
+    } else {
+      const forward = (key === "ArrowRight") !== (direction === "rtl");
+      for (let other = forward ? cell.nextElementSibling : cell.previousElementSibling; other && !next; other = forward ? other.nextElementSibling : other.previousElementSibling) next = control(other);
+    }
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+    if (next instanceof HTMLInputElement) next.select();
   };
   const editingId = editing?.id;
   useEffect(() => {
@@ -642,6 +783,10 @@ function TableView({ table, params, className, state, setState, access, can }: G
     // The row left the list (another page, a search): there is nothing left to edit.
     if (editingId !== undefined && !ids.includes(editingId)) setEditing(null);
   }, [editingId, ids]);
+  useEffect(() => {
+    // The question about a conflict belongs to the row it was asked for.
+    if (editingId === undefined) setConflict(false);
+  }, [editingId]);
 
   // ---- paging
   // A grouped table shows every group at once.
@@ -656,10 +801,18 @@ function TableView({ table, params, className, state, setState, access, can }: G
 
   // ---- groups, parents and details: what is open
   // Only what the user changed is remembered; everything else follows the table's own default.
-  const [toggled, setToggled] = useState<Record<string, true>>({});
-  const [details, setDetails] = useState<Record<string, true>>({});
-  const groupName = groupColumn?.name;
-  useEffect(() => setToggled({}), [groupName]);
+  // It lives in the view state (the URL), so a link or the back button brings the same groups, parents and details open.
+  const opened = useMemo(() => parseOpen(state.open), [state.open]);
+  const detailKeys = () => [...opened.keys].filter((key) => key.startsWith("d:"));
+  const groupName = groupNames;
+  const groupedBy = useRef(groupName);
+  useEffect(() => {
+    if (groupedBy.current === groupName) return;
+    groupedBy.current = groupName;
+    // Other groups: which of the old ones were open means nothing now. Details of rows stay.
+    setState({ open: formatOpen("", detailKeys()) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupName]);
   const expandDepth = treeOptions.expand === true ? Infinity : treeOptions.expand === false ? 0 : typeof treeOptions.expand === "number" ? treeOptions.expand : 1;
   // The table can say how groups start. When it does not, a long list starts closed: the headings
   // with their counts and totals are the overview, and thousands of open rows would bury them.
@@ -668,28 +821,61 @@ function TableView({ table, params, className, state, setState, access, can }: G
   // While searching, parents open so that what was found can be seen.
   const searching = inBrowser && (state.search.trim() !== "" || Object.values(state.columns).some((text) => text.trim() !== ""));
   const startsOpen = (key: string, depth: number) => (key.startsWith("g:") ? !groupsStartClosed : searching || depth < expandDepth);
-  const isOpen = (key: string, depth: number) => startsOpen(key, depth) !== Boolean(toggled[key]);
-  const toggle = (key: string) =>
-    setToggled((current) => {
-      const next = { ...current };
-      if (next[key]) delete next[key];
-      else next[key] = true;
-      return next;
-    });
+  const isOpen = (key: string, depth: number) => {
+    const listed = opened.keys.has(key);
+    // After "Expand all" or "Collapse all" the list holds the exceptions; otherwise what differs from the table's default.
+    return opened.mode === "a" ? !listed : opened.mode === "n" ? listed : startsOpen(key, depth) !== listed;
+  };
+  const toggle = (key: string) => {
+    const next = new Set(opened.keys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setState({ open: formatOpen(opened.mode, next) });
+  };
+  const detailOpen = (id: string) => opened.keys.has(`d:${id}`);
+
+  // ---- rows under a parent that are loaded when it is opened
+  /** Whether a row without rows under it may still have some to load. */
+  const canLoad = (row: Row): boolean => {
+    if (!treeLoad || Array.isArray(fetched[String(row[query.rowId])])) return false;
+    if (!treeHas) return true;
+    const sign = treeHas.split(".").reduce<unknown>((node, part) => (node !== null && typeof node === "object" ? (node as Row)[part] : undefined), row);
+    return sign === true || (typeof sign === "number" && sign > 0);
+  };
+  const loadChildren = async (row: Row, depth: number) => {
+    const id = String(row[query.rowId]);
+    if (!treeLoad || fetched[id]) return;
+    setFetched((current) => ({ ...current, [id]: "loading" }));
+    try {
+      const data = await fetchPath(rowPath(treeLoad, row, query.rowId, params));
+      // A bare list, the list's own envelope, or any object with one list in it.
+      let children = Array.isArray(data) ? (data as Row[]) : readRows(query, data).rows;
+      if (children.length === 0 && data !== null && typeof data === "object" && !Array.isArray(data)) children = (Object.values(data as Row).find((value) => Array.isArray(value)) as Row[] | undefined) ?? [];
+      setFetched((current) => ({ ...current, [id]: children }));
+      // The parent was opened to see them.
+      if (!isOpen(`r:${id}`, depth)) toggle(`r:${id}`);
+    } catch {
+      setFetched((current) => {
+        const { [id]: _failed, ...rest } = current;
+        return rest;
+      });
+      setNotice(t("ftg.table.childrenFailed"));
+    }
+  };
   const display = useMemo(
-    () => buildDisplay({ count: rows.length, ids, groups: loaded.groups, nodes: loaded.nodes, isOpen, hasDetail: expandable ? (id) => Boolean(details[id]) : undefined }),
+    () => buildDisplay({ count: rows.length, ids, groups: loaded.groups, nodes: loaded.nodes, isOpen, hasDetail: expandable ? detailOpen : undefined }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, ids, loaded, toggled, details, expandable, expandDepth, groupsStartClosed, searching],
+    [rows, ids, loaded, state.open, expandable, expandDepth, groupsStartClosed, searching],
   );
   /** Everything that can be opened: every group, or every row with rows under it. */
   const openable = useMemo(() => {
-    if (loaded.groups) return loaded.groups.map((group) => ({ key: `g:${group.key}`, depth: 0 }));
+    if (loaded.groups) return loaded.groups.map((group) => ({ key: `g:${group.key}`, depth: group.depth ?? 0 }));
     if (loaded.nodes) return loaded.nodes.flatMap((node, index) => (node.size > 0 ? [{ key: `r:${ids[index]}`, depth: node.depth }] : []));
     return [];
   }, [loaded, ids]);
   const openCount = openable.reduce((count, entry) => count + (isOpen(entry.key, entry.depth) ? 1 : 0), 0);
   const openState = openable.length === 0 ? undefined : openCount === openable.length ? "all" : openCount === 0 ? "none" : "some";
-  const setAllOpen = (open: boolean) => setToggled(Object.fromEntries(openable.filter((entry) => startsOpen(entry.key, entry.depth) !== open).map((entry) => [entry.key, true as const])));
+  const setAllOpen = (open: boolean) => setState({ open: formatOpen(open ? "a" : "n", detailKeys()) });
   const setSelected = (indices: number[], value: boolean) =>
     setSelection((current) => {
       const next = { ...current };
@@ -755,6 +941,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
     total,
     pageRows: loaded.pageRows,
     groupBy: groupColumn?.name ?? "",
+    groupBys: groupColumns.map((column) => column.name),
     groupableColumns,
     groups: loaded.groups?.length,
     tree: Boolean(loaded.nodes),
@@ -776,8 +963,8 @@ function TableView({ table, params, className, state, setState, access, can }: G
     pivot: pivotFeature
       ? {
           on: Boolean(pivotChoice),
-          rows: pivotChoice?.rows.name ?? "",
-          columns: pivotChoice?.columns.name ?? "",
+          rows: pivotChoice?.rows.map((column) => column.name).join(",") ?? "",
+          columns: pivotChoice?.columns.map((column) => column.name).join(",") ?? "",
           value: pivotChoice ? (pivotChoice.measure?.name ?? COUNT) : "",
           dimensions: pivotDimensions,
           measures: pivotMeasures,
@@ -857,12 +1044,21 @@ function TableView({ table, params, className, state, setState, access, can }: G
     if (isSorted) sorting.push(<ui.DropdownMenuItem key="clear" onSelect={() => setState({ sort: "" })}>{t("ftg.table.clearSort")}</ui.DropdownMenuItem>);
     const arrange: ReactNode[] = [];
     if (groupableColumns.some((entry) => entry.name === column.name)) {
-      const active = groupColumn?.name === column.name;
+      const names = groupColumns.map((entry) => entry.name);
+      const active = names.includes(column.name);
       arrange.push(
-        <ui.DropdownMenuItem key="group" onSelect={() => setState({ group: active ? "" : column.name })}>
+        <ui.DropdownMenuItem key="group" onSelect={() => setState({ group: active ? names.filter((name) => name !== column.name).join(",") : column.name })}>
           {t(active ? "ftg.table.ungroup" : "ftg.table.groupByColumn")}
         </ui.DropdownMenuItem>,
       );
+      // Already grouped by something else: this column can split each of those groups again.
+      if (!active && names.length > 0) {
+        arrange.push(
+          <ui.DropdownMenuItem key="then-group" onSelect={() => setState({ group: [...names, column.name].join(",") })}>
+            {t("ftg.table.thenGroupByColumn")}
+          </ui.DropdownMenuItem>,
+        );
+      }
     }
     if (has("column-reorder")) {
       arrange.push(<ui.DropdownMenuItem key="start" disabled={position <= 0} onSelect={() => move(column.name, -1)}>{t("ftg.table.moveStart")}</ui.DropdownMenuItem>);
@@ -924,6 +1120,16 @@ function TableView({ table, params, className, state, setState, access, can }: G
     return Cell ? <Cell value={value} row={original} column={column} field={table.model.fields[column.name]} ui={ui} t={t} locale={locale} /> : null;
   };
 
+  // ---- totals the API worked out itself, for the whole list
+  const serverTotals = useMemo(() => {
+    const at = query.response.totalsPath;
+    if (!at) return undefined;
+    const pages = many.data?.pages ?? [];
+    let found: unknown = infinite ? pages[pages.length - 1] : single.data;
+    for (const part of at.split(".")) found = found !== null && typeof found === "object" ? (found as Row)[part] : undefined;
+    return found !== null && typeof found === "object" && !Array.isArray(found) ? (found as Row) : undefined;
+  }, [query.response.totalsPath, infinite, many.data, single.data]);
+
   // ---- totals of a set of rows: the totals row, and the heading of each group
   const summaries = useMemo(() => new WeakMap<Row[], Map<string, Summary | undefined>>(), [table, access]);
   const summaryOf = (subset: Row[], column: ColumnView): Summary | undefined => {
@@ -931,6 +1137,11 @@ function TableView({ table, params, className, state, setState, access, can }: G
     if (!cached) {
       cached = new Map();
       summaries.set(subset, cached);
+    }
+    // The API's own totals cover every row, also those on other pages: they win over adding up what is loaded.
+    if (subset === totalRows && serverTotals) {
+      const value = serverTotals[column.path ?? column.name] ?? serverTotals[column.name];
+      if (typeof value === "number" || typeof value === "string") return { kind: column.aggregate ?? "sum", parts: [{ value }] };
     }
     // What a row keeps to itself is left out of the sum as well.
     if (!cached.has(column.name)) cached.set(column.name, summarize(subset, column, table.model.fields[column.name], (row) => cellAllowed(access, fieldOf(column), row)));
@@ -1003,17 +1214,19 @@ function TableView({ table, params, className, state, setState, access, can }: G
     const of = totalsOf === "all" || totalsOf === "leaves" ? totalsOf : "roots";
     return nodes.filter((node) => (of === "all" ? true : of === "roots" ? node.depth === 0 : node.size === 0)).map((node) => node.row);
   }, [totalsOn, totalsOf, loaded]);
-  const totalLabel = inBrowser || (total !== undefined && loaded.pageRows >= total) ? "ftg.table.total" : infinite ? "ftg.table.loadedTotal" : "ftg.table.pageTotal";
+  const totalLabel = serverTotals || inBrowser || (total !== undefined && loaded.pageRows >= total) ? "ftg.table.total" : infinite ? "ftg.table.loadedTotal" : "ftg.table.pageTotal";
 
   const groupLabel = (entry: Extract<DisplayEntry, { kind: "group" }>): ReactNode => {
-    const column = groupColumn as ColumnView;
     const { group } = entry;
-    const choice = column.choices?.find((option) => option.value === group.key);
-    const name = group.key === "" ? t("ftg.table.emptyGroup") : choice ? t(choice.label) : String(group.value);
+    const column = (group.column ? columnByName.get(group.column) : undefined) ?? (groupColumn as ColumnView);
+    const own = group.own ?? group.key;
+    const depth = group.depth ?? 0;
+    const choice = column.choices?.find((option) => option.value === own);
+    const name = own === "" ? t("ftg.table.emptyGroup") : choice ? t(choice.label) : String(group.value);
     const indices = group.rows.map((_row, offset) => entry.start + offset);
     const chosen = selectable ? indices.filter((index) => selection[ids[index] as string]).length : 0;
     return (
-      <div className="sticky start-2 flex w-fit items-center gap-2" data-ftg-group={group.key}>
+      <div className="sticky start-2 flex w-fit items-center gap-2" style={depth > 0 ? { paddingInlineStart: depth * 20 } : undefined} data-ftg-group={group.key} data-ftg-group-depth={depth}>
         {selectable ? (
           <ui.Checkbox
             aria-label={t("ftg.table.selectGroup", { group: name })}
@@ -1025,7 +1238,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
           <span aria-hidden="true">{entry.open ? "▾" : closedArrow}</span>
         </button>
         <span className="text-muted-foreground">{t(column.header)}</span>
-        <span className="font-medium">{group.key === "" ? name : cellContent(group.rows[0] as Row, column, group.value)}</span>
+        <span className="font-medium">{own === "" ? name : cellContent(group.rows[0] as Row, column, group.value)}</span>
         <span className="tabular-nums text-muted-foreground">({format(group.rows.length)})</span>
       </div>
     );
@@ -1036,7 +1249,14 @@ function TableView({ table, params, className, state, setState, access, can }: G
     pivot && pivotChoice && !loading && rows.length > 0
       ? (() => {
           const { rows: down, columns: across, measure } = pivotChoice;
-          const nameOf = (column: ColumnView, group: Group): ReactNode => (group.key === "" ? t("ftg.table.emptyGroup") : cellContent(group.rows[0] as Row, column, group.value));
+          // A line or a column of several values names each of them, outermost first.
+          const nameOf = (_side: ColumnView[], group: Group): ReactNode =>
+            (group.trail ?? []).map((level, index) => (
+              <Fragment key={level.column}>
+                {index > 0 ? <span className="mx-1 text-muted-foreground">/</span> : null}
+                {level.key === "" ? t("ftg.table.emptyGroup") : cellContent(group.rows[0] as Row, columnByName.get(level.column) as ColumnView, level.value)}
+              </Fragment>
+            ));
           // A cell with no rows behind it is empty, not zero.
           const valueOf = (subset: Row[]): ReactNode =>
             subset.length === 0 ? <span className="text-muted-foreground">—</span> : measure ? showSummary(subset, measure) : <span className="tabular-nums">{format(subset.length)}</span>;
@@ -1044,7 +1264,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
             <ui.Table style={{ minWidth: "100%" }}>
               <ui.TableHeader>
                 <ui.TableRow>
-                  <ui.TableHead className="bg-background">{t(down.header)}</ui.TableHead>
+                  <ui.TableHead className="bg-background">{down.map((column) => t(column.header)).join(" / ")}</ui.TableHead>
                   {pivot.columns.map((group) => (
                     <ui.TableHead key={group.key} className="bg-background text-end">
                       {nameOf(across, group)}
@@ -1134,6 +1354,18 @@ function TableView({ table, params, className, state, setState, access, can }: G
           {notice}
         </p>
       ) : null}
+      {conflict && editing ? (
+        <div className="flex flex-wrap items-center gap-2" data-ftg-conflict>
+          <ui.Button type="button" variant="outline" size="sm" disabled={editing.saving} onClick={() => void reloadConflict()}>
+            {t("ftg.table.conflictReload")}
+          </ui.Button>
+          {edit?.operation.readOperation ? (
+            <ui.Button type="button" variant="outline" size="sm" disabled={editing.saving} onClick={() => void overwriteConflict()}>
+              {t("ftg.table.conflictOverwrite")}
+            </ui.Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div
         ref={scroller}
@@ -1142,6 +1374,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
         aria-busy={fetching}
         data-ftg-scroller
         data-ftg-pivot={pivotTable ? "" : undefined}
+        onKeyDown={editing || batchOn ? moveBetweenCells : undefined}
         onScroll={windowed ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined}
       >
         {pivotTable ?? (
@@ -1310,7 +1543,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
                           );
                         }
                         if (cell.column.id === EXPAND) {
-                          const open = Boolean(details[row.id]);
+                          const open = detailOpen(row.id);
                           return (
                             <ui.TableCell key={cell.id} style={style} className={`${cellPadding} ${solid}`}>
                               <button
@@ -1318,14 +1551,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
                                 className={toggleClass}
                                 aria-expanded={open}
                                 aria-label={t(open ? "ftg.table.hideDetails" : "ftg.table.showDetails")}
-                                onClick={() =>
-                                  setDetails((current) => {
-                                    const next = { ...current };
-                                    if (next[row.id]) delete next[row.id];
-                                    else next[row.id] = true;
-                                    return next;
-                                  })
-                                }
+                                onClick={() => toggle(`d:${row.id}`)}
                               >
                                 <span aria-hidden="true">{open ? "−" : "+"}</span>
                               </button>
@@ -1476,6 +1702,11 @@ function TableView({ table, params, className, state, setState, access, can }: G
                                 {entry.size > 0 ? (
                                   <button type="button" className={toggleClass} aria-expanded={entry.open} aria-label={t(entry.open ? "ftg.table.collapse" : "ftg.table.expand", { name })} onClick={() => toggle(`r:${row.id}`)}>
                                     <span aria-hidden="true">{entry.open ? "▾" : closedArrow}</span>
+                                  </button>
+                                ) : canLoad(row.original) ? (
+                                  // Nothing under it yet: opening it asks the API for its rows.
+                                  <button type="button" className={toggleClass} aria-expanded={false} aria-busy={fetched[row.id] === "loading" || undefined} disabled={fetched[row.id] === "loading"} aria-label={t("ftg.table.expand", { name })} onClick={() => void loadChildren(row.original, entry.depth)} data-ftg-load-children>
+                                    <span aria-hidden="true">{fetched[row.id] === "loading" ? "…" : closedArrow}</span>
                                   </button>
                                 ) : (
                                   <span className="inline-block size-6 shrink-0" />

@@ -41,6 +41,21 @@ export function fieldState(rules: Rule[] | undefined, name: string, values: Reco
   return state;
 }
 
+/**
+ * The rules the columns of list fields carry, as rules of the form: one per column that has
+ * any, under the name `<list>.<column>`. Their conditions read the fields of one line.
+ */
+export function lineRules(views: { name: string; columns?: { name: string; visibleWhen?: Condition; disabledWhen?: Condition; requiredWhen?: Condition }[] }[]): Rule[] {
+  const out: Rule[] = [];
+  for (const view of views) {
+    for (const column of view.columns ?? []) {
+      if (!column.visibleWhen && !column.disabledWhen && !column.requiredWhen) continue;
+      out.push({ field: `${view.name}.${column.name}`, ...(column.visibleWhen ? { visibleWhen: column.visibleWhen } : {}), ...(column.disabledWhen ? { disabledWhen: column.disabledWhen } : {}), ...(column.requiredWhen ? { requiredWhen: column.requiredWhen } : {}) });
+    }
+  }
+  return out;
+}
+
 /** Field names a set of rules reads, so the form re-renders only when those change. */
 export function ruleDependencies(rules: Rule[] | undefined): string[] {
   const names = new Set<string>();

@@ -7,6 +7,7 @@ import { SCHEMA_FORMAT } from "../core/version";
 import { useFtg, type ApiResponse } from "./context";
 import { FtgField, FtgRecordContext } from "./FtgField";
 import { useGuard } from "./guard";
+import { lineRules } from "./rules";
 import { buildPath, buildPayload, defaultValidationErrors, FtgSubmitError, mapServerErrors, toFormData } from "./submit";
 
 const columnsClass: Record<number, string> = {
@@ -29,6 +30,8 @@ export type FtgFormProps = {
   onSubmit?: (payload: Record<string, unknown>) => Promise<unknown> | unknown;
   onSuccess?: (result: unknown, payload: Record<string, unknown>) => void;
   onCancel?: () => void;
+  /** Ask before the page is closed or reloaded while something typed was not saved. Default: off. */
+  warnOnLeave?: boolean;
   /** Shown instead of the form when the user may not use it. Default: nothing. */
   deniedFallback?: ReactNode;
   className?: string;
@@ -36,7 +39,7 @@ export type FtgFormProps = {
 
 type Values = Record<string, unknown>;
 
-export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, deniedFallback, className }: FtgFormProps) {
+export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, warnOnLeave, deniedFallback, className }: FtgFormProps) {
   const { ui, t, apis, transforms, widgetMeta } = useFtg();
   const idPrefix = useId();
   const operation = form.operation;
@@ -50,6 +53,8 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
   const api = apis[operation.api];
   const views = useMemo(() => form.sections.flatMap((section) => section.fields), [form.sections]);
   const fieldNames = useMemo(() => views.map((view) => view.name), [views]);
+  // The form's own rules, and those the columns of its lists carry for each line.
+  const rules = useMemo(() => [...(form.rules ?? []), ...lineRules(views)], [form.rules, views]);
 
   // Edit forms load their record through the paired GET when the caller did not pass one.
   const [loaded, setLoaded] = useState<Values | undefined>(undefined);
@@ -115,7 +120,7 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
 
   const resolver = useCallback<Resolver<Values>>(
     async (values) => {
-      const { payload, errors, nested, inside, unchanged } = buildPayload(operation, form.rules, values, transforms, excluded.current, baseline.current);
+      const { payload, errors, nested, inside, unchanged } = buildPayload(operation, rules, values, transforms, excluded.current, baseline.current);
       nothingChanged.current = unchanged;
       const merged: Record<string, unknown> = { ...errors };
       // An object drawn field by field: an entry per field of it, and `root` for the object itself.
@@ -128,7 +133,7 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
         ? { values: {}, errors: merged as unknown as RhfErrors<Values> }
         : { values: payload, errors: {} };
     },
-    [operation, form.rules, transforms],
+    [operation, rules, transforms],
   );
 
   const methods = useForm<Values>({ defaultValues: defaults, resolver, mode: "onTouched" });
@@ -143,6 +148,17 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
     methods.reset(defaults);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordKey]);
+
+  const unsaved = warnOnLeave === true && methods.formState.isDirty && !methods.formState.isSubmitSuccessful;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [active, setActive] = useState(0);

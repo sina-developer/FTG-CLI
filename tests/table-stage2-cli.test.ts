@@ -54,7 +54,7 @@ describe("what the endpoint allows", () => {
     const choice = async (ir: ReturnType<typeof buildList>, name: string) => featureChoices(ir).find((entry) => entry.name === name);
     expect((await choice(await accounts(), "tree"))?.unavailable).toBeUndefined();
     expect((await choice(await departments(), "tree"))?.unavailable).toBeUndefined();
-    expect((await choice(await users(), "tree"))?.unavailable).toBe("the rows have neither a list of children nor a field naming their parent");
+    expect((await choice(await users(), "tree"))?.unavailable).toBe("the rows have neither a list of children nor a field naming their parent, and the API has no endpoint for the rows under a row");
     expect(detectTree((await accounts()).model, "id")).toEqual({ children: "children" });
     expect(detectTree((await departments()).model, "id")).toEqual({ parent: "parentId" });
   });

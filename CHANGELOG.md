@@ -2,6 +2,33 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.13.0
+
+Tables and lines, further. Everything here is additive: tables and forms already generated behave as before.
+
+Tables:
+
+- **Grouping by more than one column.** "Then by" on the toolbar and "Then group by this column" in a column's menu; each level has its own heading, count and totals. `state.group` and `grouping`'s `options.by` take several names.
+- **A pivot by two columns per side** ("Then down the side", "Then across the top").
+- **Rows loaded when their parent is opened:** `tree` with `options.load` (and `hasChildren`). `QueryDef.children` is read from the spec (`GET /…/{id}/children`), and with it the tree feature is offered for rows that do not hold their children.
+- **Totals from the API** (`response.totalsPath`, read from an object named `totals`, `sums` or `aggregates` in the list's answer): a real total for a paged table.
+- **What is open is part of the URL:** groups, parent rows and row details (`state.open`). Opening one no longer sends a paged table back to its first page.
+
+Editing rows:
+
+- **Arrow keys** move between the cells being edited; Alt with an arrow always moves.
+- **A conflict (`409`/`412`) asks whose version stays:** "Load the latest" or "Save mine anyway" (read again, then saved against the new version).
+- **One request for a batch** when the spec has a `PATCH`/`PUT` on the list with a list of rows as its body (`QueryDef.bulkUpdate`); per-row errors land on their cells.
+- **A warning before leaving** with unsaved changes, for rows being edited; `warnOnLeave` on `<FtgForm>` for forms.
+
+Lines in a form:
+
+- **Rules per line** on a column: `visibleWhen`, `disabledWhen`, `requiredWhen`, read from the same line. A hidden cell is neither checked nor sent.
+- **Reordering:** `options: { reorder: true }` on `line-items` and `repeater`.
+- **A list inside a line:** generated as cards with the inner list inside each; transforms and labels reach one level further down.
+
+Changed wording: the message for a conflict on a row is now "Someone else changed this row while you were editing it." (`ftg.table.conflict`); forms keep `ftg.form.conflict`.
+
 ## 0.12.0
 
 The inputs that are more than one box.

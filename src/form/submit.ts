@@ -71,10 +71,31 @@ export function buildPayload(
   }
 
   const payload = applyToWrite(operation.toWrite, visibleValues, transforms);
-  const result = shapeToZod({ fields }).safeParse(payload);
   const errors: FieldErrors = {};
   const nested: NestedErrors = {};
   const inside: InsideErrors = {};
+
+  // Rules of a column of a list (`lines.reason`) are decided line by line, from that line's own values.
+  /** Cells a rule hides: neither checked nor sent. */
+  const hiddenCells = new Set<string>();
+  for (const rule of rules ?? []) {
+    const [list, sub, ...deeper] = rule.field.split(".");
+    if (!list || !sub || deeper.length > 0 || !Array.isArray(values[list]) || !Array.isArray(payload[list])) continue;
+    const sent = payload[list] as unknown[];
+    (values[list] as unknown[]).forEach((line, index) => {
+      if (line === null || typeof line !== "object") return;
+      const state = fieldState(rules, rule.field, line as Record<string, unknown>);
+      const target = sent[index];
+      if (!state.visible) {
+        hiddenCells.add(`${list}.${index}.${sub}`);
+        if (target !== null && typeof target === "object") delete (target as Record<string, unknown>)[sub];
+      } else if (state.required && isEmpty(target !== null && typeof target === "object" ? (target as Record<string, unknown>)[sub] : undefined)) {
+        const lines = (nested[list] ??= []);
+        (lines[index] ??= {})[sub] ??= { type: "required", message: errorKeys.required };
+      }
+    });
+  }
+  const result = shapeToZod({ fields }).safeParse(payload);
 
   if (!result.success) {
     for (const issue of result.error.issues) {
@@ -82,6 +103,8 @@ export function buildPayload(
       if (!name) continue;
       const entry = { type: issue.code ?? "invalid", message: issue.message };
       const line = issue.path[1];
+      // A cell its line's rule hides has nothing to be wrong about.
+      if (typeof line === "number" && issue.path.length >= 3 && hiddenCells.has(`${name}.${line}.${String(issue.path[2])}`)) continue;
       if (typeof line === "number" && issue.path.length >= 3) {
         // An error inside a line of a list belongs to that cell, not to the whole list.
         const lines = (nested[name] ??= []);
@@ -97,6 +120,7 @@ export function buildPayload(
     if (!errors[name] && isEmpty(payload[name])) errors[name] = { type: "required", message: errorKeys.required };
   }
 
+  // Only hidden cells were wrong: the payload stands as it is, without them.
   return { payload: result.success ? result.data : payload, errors, nested, inside, unchanged: partial && changes === 0 };
 }
 

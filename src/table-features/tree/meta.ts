@@ -13,7 +13,9 @@ export const meta: TableFeatureMeta = {
     // Without the row schema there is nothing to judge by; the table's own options decide.
     if (!context?.model) return true;
     const source = detectTree(context.model, query.rowId);
-    if (!source) return "the rows have neither a list of children nor a field naming their parent";
+    // An endpoint that lists the rows under a row is enough: they are loaded when the row is opened.
+    if (!source && query.children) return true;
+    if (!source) return "the rows have neither a list of children nor a field naming their parent, and the API has no endpoint for the rows under a row";
     if ("parent" in source && query.pagination.style !== "none") return "the rows name their parent, and with a paged endpoint the parent can be on another page";
     return true;
   },

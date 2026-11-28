@@ -68,6 +68,40 @@ export function buildForest(rows: Row[], source: TreeSource, rowId: string): Tre
   return nested(rows, source.children ?? "children");
 }
 
+/**
+ * The list with the rows that were loaded later, when their parent was opened, put where they
+ * belong: under their parent's children, or beside the others when rows name their parent.
+ */
+export function attachChildren(rows: Row[], source: TreeSource, rowId: string, fetched: Record<string, unknown>): Row[] {
+  const loaded = Object.entries(fetched).filter((entry): entry is [string, Row[]] => Array.isArray(entry[1]));
+  if (loaded.length === 0) return rows;
+  if (source.parent) {
+    const parentPath = source.parent;
+    const seen = new Set(rows.map((row) => String(row[rowId])));
+    const extra: Row[] = [];
+    for (const [parent, list] of loaded) {
+      for (const row of list) {
+        const id = String(row[rowId]);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        // A row the API returned for a parent belongs under it, whether or not it says so itself.
+        const named = getPath(row, parentPath);
+        extra.push(named === null || named === undefined || named === "" ? withPath(row, parentPath.split("."), parent) : row);
+      }
+    }
+    return extra.length > 0 ? [...rows, ...extra] : rows;
+  }
+  const path = source.children ?? "children";
+  const byParent = new Map(loaded);
+  const walk = (list: Row[], depth: number): Row[] =>
+    list.map((row) => {
+      const own = getPath(row, path);
+      const children = byParent.get(String(row[rowId])) ?? (Array.isArray(own) ? (own as Row[]) : undefined);
+      return children && depth < MAX_DEPTH ? withPath(row, path.split("."), walk(children, depth + 1)) : row;
+    });
+  return walk(rows, 0);
+}
+
 /** Keeps a row when it matches or anything under it does, so a match is always shown with its parents. */
 export function filterForest(nodes: TreeNode[], match: (row: Row) => boolean): TreeNode[] {
   const out: TreeNode[] = [];
@@ -101,10 +135,24 @@ export function flattenForest(nodes: TreeNode[]): FlatNode[] {
 // ---- groups
 
 export type Group = {
-  /** The group's value as text; "" for rows without a value. */
+  /**
+   * What tells the group apart: its value as text ("" for rows without a value). A group inside
+   * another group has its parents' values in front, so two "Active" groups under two countries differ.
+   */
   key: string;
   value: unknown;
+  /** Every row of the group, in drawing order: for a group that holds groups, the rows of all of them. */
   rows: Row[];
+  /** How deep the group sits when rows are grouped by more than one column. 0, or left out, is the top. */
+  depth?: number;
+  /** The column this group is a value of. */
+  column?: string;
+  /** False for a group that holds other groups instead of rows. */
+  leaf?: boolean;
+  /** The group's own value as text, without its parents'. */
+  own?: string;
+  /** The values that lead to the group, outermost first: its parents' and its own. */
+  trail?: { column: string; key: string; value: unknown }[];
 };
 
 const isEmpty = (value: unknown) => value === null || value === undefined || value === "";
@@ -143,20 +191,54 @@ export function groupRows(rows: Row[], column: ColumnView, descending = false): 
   return list;
 }
 
+/** Separates the values of a nested group's key. A character no value is typed with. */
+const INSIDE = "\u001f";
+
+/**
+ * Splits rows by several columns, one inside the other: by the first, then each group by the
+ * second, and so on. The result is every group in drawing order, a group before the groups
+ * inside it; only the innermost ones (`leaf`) are followed by rows.
+ */
+export function groupNested(rows: Row[], columns: ColumnView[], descending: (column: ColumnView) => boolean = () => false): Group[] {
+  const out: Group[] = [];
+  const walk = (subset: Row[], level: number, prefix: string, trail: NonNullable<Group["trail"]>) => {
+    const column = columns[level] as ColumnView;
+    const leaf = level === columns.length - 1;
+    for (const group of groupRows(subset, column, descending(column))) {
+      const path = [...trail, { column: column.name, key: group.key, value: group.value }];
+      const entry: Group = { ...group, key: level === 0 ? group.key : `${prefix}${INSIDE}${group.key}`, own: group.key, depth: level, column: column.name, leaf, trail: path };
+      out.push(entry);
+      if (leaf) continue;
+      const from = out.length;
+      walk(group.rows, level + 1, entry.key, path);
+      // The same rows, in the order their groups are drawn.
+      entry.rows = out.slice(from).flatMap((inner) => (inner.leaf === false ? [] : inner.rows));
+    }
+  };
+  if (columns.length > 0) walk(rows, 0, "", []);
+  return out;
+}
+
 // ---- pivot
 
 /** Rows split two ways at once: `rows[i].cells[j]` holds the rows of row group i that are also in column group j. */
 export type Pivot = { columns: Group[]; rows: { group: Group; cells: Row[][] }[] };
 
-export function pivotRows(rows: Row[], rowColumn: ColumnView, columnColumn: ColumnView): Pivot {
-  const columns = groupRows(rows, columnColumn);
-  const position = new Map(columns.map((group, index) => [group.key, index]));
-  const path = columnColumn.path ?? columnColumn.name;
+/**
+ * One column each way, or several: with several, every combination of their values that has rows
+ * is a line (or a column) of its own, in the order nested groups would have.
+ */
+export function pivotRows(rows: Row[], rowColumn: ColumnView | ColumnView[], columnColumn: ColumnView | ColumnView[]): Pivot {
+  const innermost = (list: ColumnView | ColumnView[]) => groupNested(rows, Array.isArray(list) ? list : [list]).filter((group) => group.leaf !== false);
+  const columns = innermost(columnColumn);
+  // Which column each row falls under.
+  const position = new Map<Row, number>();
+  columns.forEach((group, index) => group.rows.forEach((row) => position.set(row, index)));
   return {
     columns,
-    rows: groupRows(rows, rowColumn).map((group) => {
+    rows: innermost(rowColumn).map((group) => {
       const cells: Row[][] = columns.map(() => []);
-      for (const row of group.rows) cells[position.get(keyOf(getPath(row, path))) as number]?.push(row);
+      for (const row of group.rows) cells[position.get(row) as number]?.push(row);
       return { group, cells };
     }),
   };
@@ -270,9 +352,21 @@ export function buildDisplay(input: {
   };
   if (groups) {
     let start = 0;
+    /** The depth of the closed group everything deeper is hidden under. */
+    let closedAt: number | undefined;
     for (const group of groups) {
-      const open = isOpen(`g:${group.key}`, 0);
+      const depth = group.depth ?? 0;
+      const leaf = group.leaf !== false;
+      if (closedAt !== undefined && depth > closedAt) {
+        // Inside a closed group: nothing is drawn, but its rows still count.
+        if (leaf) start += group.rows.length;
+        continue;
+      }
+      closedAt = undefined;
+      const open = isOpen(`g:${group.key}`, depth);
       out.push({ kind: "group", key: group.key, group, open, start });
+      if (!open) closedAt = depth;
+      if (!leaf) continue;
       if (open) for (let offset = 0; offset < group.rows.length; offset += 1) pushRow(start + offset, 0, 0, false);
       start += group.rows.length;
     }

@@ -25,6 +25,15 @@ export function withComputed(columns: LineColumnView[], fields: Record<string, F
   return next;
 }
 
+/** The list with one line moved to another place. */
+export function moveLine<T>(lines: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= lines.length || to >= lines.length) return lines;
+  const next = [...lines];
+  const [line] = next.splice(from, 1);
+  next.splice(to, 0, line as T);
+  return next;
+}
+
 /** What one column holds on one line: the computed value, or what was typed. */
 export function cellValue(column: LineColumnView, line: Line): unknown {
   return column.compute ? computeValue(column, line) : line[column.name];

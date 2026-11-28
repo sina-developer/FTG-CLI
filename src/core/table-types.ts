@@ -33,18 +33,34 @@ export type QueryDef = {
     itemsPath: string;
     /** Dot path to the total number of rows, when the API reports it. */
     totalPath?: string;
+    /**
+     * Dot path to totals the API worked out over the whole list, by field name (`{ amount: 91250 }`).
+     * The totals row shows these in place of adding up the rows that happen to be loaded.
+     */
+    totalsPath?: string;
   };
   /** Field that identifies a row. */
   rowId: string;
+  /**
+   * The endpoint that lists the rows under one row (`GET /accounts/{id}/children`), when the spec has
+   * one. A table with tree rows loads a parent's children through it when the parent is opened.
+   */
+  children?: { operationId: string; path: string };
   /** DELETE endpoint of the same entity, when the spec has one. */
   remove?: { operationId: string; path: string };
   /** POST endpoint of the same list, when the spec has one. What the "New" button (the `create` feature) leads to a form of. */
   create?: { operationId: string; path: string };
+  /**
+   * An endpoint that saves several rows in one request (PATCH or PUT on the list's path, with a
+   * list of rows as its body), when the spec has one. Editing many rows saves through it;
+   * without it they are saved one by one. `itemsPath` is where the rows go in the body ("" for a bare list).
+   */
+  bulkUpdate?: { operationId: string; method: "PUT" | "PATCH"; path: string; itemsPath: string };
   /** The endpoint that saves one row: PATCH when the spec has one, PUT otherwise. What editing rows in a table saves through. */
   update?: { operationId: string; method: "PUT" | "PATCH"; path: string };
 };
 
-export type QueryOverrides = Partial<Pick<QueryDef, "pagination" | "sort" | "search" | "response" | "rowId" | "remove" | "update" | "create">> & {
+export type QueryOverrides = Partial<Pick<QueryDef, "pagination" | "sort" | "search" | "response" | "rowId" | "remove" | "update" | "create" | "children" | "bulkUpdate">> & {
   filters?: Record<string, Partial<FieldDef & { field?: string }>>;
 };
 

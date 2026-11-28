@@ -1,10 +1,12 @@
 import { freshEmpty } from "../../core/form-values";
 import type { FieldDef, LineColumnView } from "../../core/types";
+import { useRef } from "react";
 import { decodeMessage } from "../../core/zod";
+import { evaluate } from "../../form/rules";
 import { widgetMetaByName } from "../metas";
 import { useColumnOptions } from "../options";
 import type { WidgetProps } from "../types";
-import { cellValue, columnTotal, formatNumber, moneyOf, withComputed, type Line } from "./lines";
+import { cellValue, columnTotal, formatNumber, moneyOf, moveLine, withComputed, type Line } from "./lines";
 
 type CellError = { message?: string };
 
@@ -41,6 +43,10 @@ export function Widget(props: WidgetProps) {
     props.onChange(lines.map((line, position) => (position === index ? withComputed(all, fields, { ...line, [name]: value }) : line)));
   const add = () => props.onChange([...lines, emptyLine()]);
   const remove = (index: number) => props.onChange(lines.filter((_line, position) => position !== index));
+  // The order of the lines is theirs to change when the view says so: by the arrows, or by dragging a line.
+  const reorder = view.options?.reorder === true && !disabled;
+  const dragged = useRef<number | undefined>(undefined);
+  const move = (from: number, to: number) => props.onChange(moveLine(lines, from, to));
 
   const atMost = field.maxItems !== undefined && lines.length >= field.maxItems;
   const atLeast = field.minItems !== undefined && lines.length <= field.minItems;
@@ -54,6 +60,11 @@ export function Widget(props: WidgetProps) {
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="border-b bg-muted/40 text-start">
+              {reorder ? (
+                <th scope="col" className="w-14 px-1 py-2">
+                  <span className="sr-only">{t("ftg.lines.order")}</span>
+                </th>
+              ) : null}
               {columns.map((column) => (
                 <th key={column.name} scope="col" style={column.width ? { width: column.width } : undefined} className={`px-2 py-2 font-medium ${alignEnd(column) ? "text-end" : "text-start"}`}>
                   {t(column.label)}
@@ -72,16 +83,45 @@ export function Widget(props: WidgetProps) {
           <tbody>
             {lines.length === 0 ? (
               <tr>
-                <td colSpan={columns.length + 1} className="px-2 py-6 text-center text-muted-foreground">
+                <td colSpan={columns.length + (reorder ? 2 : 1)} className="px-2 py-6 text-center text-muted-foreground">
                   {t("ftg.lines.empty")}
                 </td>
               </tr>
             ) : null}
             {lines.map((line, index) => (
-              <tr key={index} className="border-b align-top last:border-b-0" data-ftg-line={index}>
+              <tr
+                key={index}
+                className="border-b align-top last:border-b-0"
+                data-ftg-line={index}
+                draggable={reorder || undefined}
+                onDragStart={reorder ? () => (dragged.current = index) : undefined}
+                onDragOver={reorder ? (event) => event.preventDefault() : undefined}
+                onDrop={
+                  reorder
+                    ? (event) => {
+                        event.preventDefault();
+                        if (dragged.current !== undefined) move(dragged.current, index);
+                        dragged.current = undefined;
+                      }
+                    : undefined
+                }
+              >
+                {reorder ? (
+                  <td className="px-1 py-1.5 whitespace-nowrap" data-ftg-line-order>
+                    <button type="button" className="inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30" disabled={index === 0} aria-label={t("ftg.lines.moveUp", { line: index + 1 })} onClick={() => move(index, index - 1)}>
+                      <span aria-hidden="true">↑</span>
+                    </button>
+                    <button type="button" className="inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30" disabled={index === lines.length - 1} aria-label={t("ftg.lines.moveDown", { line: index + 1 })} onClick={() => move(index, index + 1)}>
+                      <span aria-hidden="true">↓</span>
+                    </button>
+                  </td>
+                ) : null}
                 {columns.map((column) => {
                   const id = `${props.id}-${index}-${column.name}`;
                   const label = t("ftg.lines.cell", { column: t(column.label), line: index + 1 });
+                  // A column can have rules of its own, decided for each line from that line's values.
+                  if (column.visibleWhen && !evaluate(column.visibleWhen, line)) return <td key={column.name} className="px-2 py-1.5" data-ftg-cell={column.name} data-ftg-cell-hidden="" />;
+                  const off = disabled || (column.disabledWhen ? evaluate(column.disabledWhen, line) : false);
                   if (column.compute) {
                     const value = cellValue(column, line);
                     return (
@@ -104,7 +144,7 @@ export function Widget(props: WidgetProps) {
                       onChange={(value) => change(index, column.name, value)}
                       // Leaving one cell does not check the whole list: errors show on submit, then follow what is typed.
                       onBlur={() => undefined}
-                      disabled={disabled}
+                      disabled={off}
                       invalid={Boolean(decoded)}
                       describedBy={errorId}
                       options={options[column.name]?.options ?? []}
@@ -147,6 +187,7 @@ export function Widget(props: WidgetProps) {
           {totals && lines.length > 0 ? (
             <tfoot data-ftg-lines-total>
               <tr className="border-t bg-muted/40 font-medium">
+                {reorder ? <td /> : null}
                 {columns.map((column, index) => {
                   const total = columnTotal(column, lines);
                   return (

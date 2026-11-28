@@ -370,7 +370,7 @@ describe("editing a row in place", () => {
     // Someone else saved the record in the meantime.
     reply = { status: 409, data: null };
     await user.click(within(rowOf(0)).getByRole("button", { name: "Save row" }));
-    await waitFor(() => expect(screen.getByText(/Someone else changed this record/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Someone else changed this row/)).toBeTruthy());
     expect(email.value).toBe("omid@example.com");
     await user.click(within(rowOf(0)).getByRole("button", { name: "Cancel editing" }));
     expect(editor(0, "email")).toBeNull();

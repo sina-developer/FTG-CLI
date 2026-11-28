@@ -63,6 +63,12 @@ function codeOf(story: GalleryStory): { form: string; model: string } {
   };
 }
 
+/** A file cannot be printed: its name and size stand for it. */
+const fileAsText = (_key: string, value: unknown) => (typeof File !== "undefined" && value instanceof File ? `(file) ${value.name}, ${value.size} bytes` : value);
+
+/** The examples' stand-in for a project's uploader: nothing is sent anywhere, and the address is made up. */
+const galleryUploaders = { files: async (file: File) => ({ value: `https://files.example.com/${encodeURIComponent(file.name)}`, name: file.name }) };
+
 /** What the example would send right now, worked out the way a form does on submit. */
 function Sends({ operation }: { operation: OperationDef }) {
   const { transforms, t } = useFtg();
@@ -82,7 +88,7 @@ function Sends({ operation }: { operation: OperationDef }) {
     <div className="flex flex-col gap-2">
       <p className="text-xs font-medium text-muted-foreground">Sends</p>
       <pre dir="ltr" className={pre} data-ftg-story-sends>
-        {JSON.stringify(payload, null, 2)}
+        {JSON.stringify(payload, fileAsText, 2)}
       </pre>
       {problems.length > 0 ? (
         <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground" data-ftg-story-problems>
@@ -142,8 +148,9 @@ function StoryView({ story, sample, disabled, errors, code, wide }: { story: Gal
   // Validation is the form engine's: the model's limits, through the operation's transforms.
   const resolver = useCallback<Resolver<Values>>(
     async (values) => {
-      const { payload, errors: found, nested } = buildPayload(built.operation, undefined, values, transforms);
+      const { payload, errors: found, nested, inside } = buildPayload(built.operation, undefined, values, transforms);
       const merged: Record<string, unknown> = { ...found };
+      for (const [name, fields] of Object.entries(inside)) merged[name] = { ...fields, ...(found[name] ? { root: found[name] } : {}) };
       for (const [name, lines] of Object.entries(nested)) merged[name] = Object.assign([...lines], found[name] ? { root: found[name] } : {});
       return Object.keys(merged).length > 0 ? { values: {}, errors: merged as unknown as RhfErrors<Values> } : { values: payload, errors: {} };
     },
@@ -159,7 +166,7 @@ function StoryView({ story, sample, disabled, errors, code, wide }: { story: Gal
   }, [errors]);
 
   return (
-    <FtgDataSources dataSources={built.dataSources}>
+    <FtgDataSources dataSources={built.dataSources} uploaders={galleryUploaders}>
       <FormProvider {...methods}>
         <div className={`grid gap-4 px-4 py-4 ${wide ? "" : "lg:grid-cols-2"}`} data-ftg-story={story.id}>
           <div className="flex min-w-0 flex-col gap-3">

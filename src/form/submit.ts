@@ -27,6 +27,8 @@ export class FtgSubmitError extends Error {
 export type FieldErrors = Record<string, { type: string; message: string }>;
 /** Errors inside list fields: per field, per line, per field of the line. */
 export type NestedErrors = Record<string, (FieldErrors | undefined)[]>;
+/** Errors inside object fields (a group): per field, per field of the object. */
+export type InsideErrors = Record<string, FieldErrors>;
 
 /**
  * form values → write payload, validated by the Model. Used as the react-hook-form resolver,
@@ -44,7 +46,7 @@ export function buildPayload(
    * only the fields that differ: a field that is not sent means "leave it as it is".
    */
   initial?: Record<string, unknown>,
-): { payload: Record<string, unknown>; errors: FieldErrors; nested: NestedErrors; /** Nothing was changed, so there is nothing to send. Only for `partial` operations. */ unchanged: boolean } {
+): { payload: Record<string, unknown>; errors: FieldErrors; nested: NestedErrors; /** Errors of the fields of an object field. */ inside: InsideErrors; /** Nothing was changed, so there is nothing to send. Only for `partial` operations. */ unchanged: boolean } {
   const fields: Record<string, FieldDef> = {};
   const visibleValues: Record<string, unknown> = {};
   const requiredByRule: string[] = [];
@@ -72,6 +74,7 @@ export function buildPayload(
   const result = shapeToZod({ fields }).safeParse(payload);
   const errors: FieldErrors = {};
   const nested: NestedErrors = {};
+  const inside: InsideErrors = {};
 
   if (!result.success) {
     for (const issue of result.error.issues) {
@@ -84,6 +87,9 @@ export function buildPayload(
         const lines = (nested[name] ??= []);
         const cells = (lines[line] ??= {});
         cells[String(issue.path[2])] ??= entry;
+      } else if (typeof line === "string" && fields[name]?.type === "object" && fields[name]?.fields?.[line]) {
+        // An error of one field of an object belongs under that field.
+        (inside[name] ??= {})[line] ??= entry;
       } else if (!errors[name]) errors[name] = entry;
     }
   }
@@ -91,12 +97,35 @@ export function buildPayload(
     if (!errors[name] && isEmpty(payload[name])) errors[name] = { type: "required", message: errorKeys.required };
   }
 
-  return { payload: result.success ? result.data : payload, errors, nested, unchanged: partial && changes === 0 };
+  return { payload: result.success ? result.data : payload, errors, nested, inside, unchanged: partial && changes === 0 };
 }
 
 /** Whether two form values are the same thing: the same text, number or flag, or lists and objects with the same content. */
 export function sameValue(a: unknown, b: unknown): boolean {
-  return Object.is(a, b) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (Object.is(a, b)) return true;
+  // A file is itself: two files are never the same content as far as a form can tell.
+  if (isFile(a) || isFile(b)) return false;
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+const isFile = (value: unknown): value is Blob => typeof Blob !== "undefined" && value instanceof Blob;
+
+/**
+ * A payload as form data, for an endpoint that takes files with its fields. Files go as files,
+ * lists as one part per item under the same name, objects as JSON text; a field that is not
+ * sent in JSON (undefined, null) is not sent here either.
+ */
+export function toFormData(payload: Record<string, unknown>): FormData {
+  const data = new FormData();
+  const add = (name: string, value: unknown) => {
+    if (value === undefined || value === null) return;
+    if (isFile(value)) data.append(name, value, value instanceof File ? value.name : "file");
+    else if (Array.isArray(value) && value.every((entry) => isFile(entry) || entry === null || typeof entry !== "object")) for (const entry of value) add(name, entry);
+    else if (typeof value === "object") data.append(name, JSON.stringify(value));
+    else data.append(name, String(value));
+  };
+  for (const [name, value] of Object.entries(payload)) add(name, value);
+  return data;
 }
 
 function getPath(source: unknown, path: string | undefined): unknown {
@@ -123,9 +152,12 @@ export function mapServerErrors(
   knownFields: string[],
   /** List fields whose lines can carry errors of their own: `lines.2.quantity` stays on that cell. */
   listFields: string[] = [],
+  /** Object fields drawn field by field: `address.city` stays on that field of the group. */
+  objectFields: string[] = [],
 ): ServerErrors {
   const out: ServerErrors = { fields: {}, form: [] };
   const lists = new Set(listFields);
+  const objects = new Set(objectFields);
   const entries = getPath(body, convention.errorsPath);
   const known = new Set(knownFields);
 
@@ -139,6 +171,7 @@ export function mapServerErrors(
       const name = parts[0] ?? "";
       if (!message) continue;
       if (lists.has(name) && parts.length >= 3 && /^\d+$/.test(parts[1] ?? "")) out.fields[`${name}.${parts[1]}.${parts[2]}`] ??= message;
+      else if (objects.has(name) && parts.length === 2 && parts[1]) out.fields[`${name}.${parts[1]}`] ??= message;
       else if (known.has(name)) out.fields[name] ??= message;
       else out.form.push(name ? `${name}: ${message}` : message);
     }

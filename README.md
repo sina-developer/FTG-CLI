@@ -65,7 +65,9 @@ import { CreateUserForm } from "@/features/create-user";
 
 // `request` is yours: base URL, auth and headers stay in the project.
 const core = { request: async ({ method, path, body }) => {
-  const response = await fetch(`/api${path}`, { method, body: body ? JSON.stringify(body) : undefined, headers: { "content-type": "application/json" } });
+  // A form with files sends form data: pass it on as it is, and let the browser write its content type.
+  const form = body instanceof FormData;
+  const response = await fetch(`/api${path}`, { method, body: form ? body : body ? JSON.stringify(body) : undefined, headers: form ? undefined : { "content-type": "application/json" } });
   return { status: response.status, data: await response.json().catch(() => null) };
 } };
 
@@ -331,7 +333,8 @@ import { options } from "@/ftg/options.gen";
 ```
 
 - The request goes through your own API client (`apis`), so auth and headers are yours as always. Fields that ask at the same moment share one request.
-- A paged list endpoint is asked for its largest page (200 at most), and the command says so (`OPTIONS_FIRST_PAGE`). That is right for a short list; a long one needs a loader of your own until lookups with search are built.
+- A paged list endpoint that can be searched gives its field a search box (`lookup`), which asks for what is typed. One that cannot be searched is asked for its largest page (200 at most), and the command says so (`OPTIONS_FIRST_PAGE`).
+- A field not named after its records says where they come from with `x-options-from: <operationId>` in the spec.
 - **Yours wins.** A data source of the same name in `dataSources` replaces the generated one.
 - **What is left is named once.** For a field with no list endpoint in the spec, the command prints the names with the lines to paste (`DATA_SOURCES_TO_REGISTER`); `ftg validate` warns about exactly those and no others.
 
@@ -695,6 +698,12 @@ The generator picks an input for each field from its type, its format, its name 
 | `line-items` | A list of objects as a grid of lines, with computed columns and totals | list of objects |  |
 | `repeater` | A list of objects as cards, one small form per item | by name only (same `columns` as line-items) |  |
 | `key-value` | Free pairs of a name and a value | object with `additionalProperties` |  |
+| `group` | An object with fields of its own (an address), as a small form inside the form | object with fields | same `columns` as line-items |
+| `lookup` | One record chosen by searching: a box that asks the API as you type | a reference whose list is paged and has a search parameter |  |
+| `record-picker` | One record chosen in a dialog with a search box and a second line per record | by name only |  |
+| `date-range` | Two days as one control. Sits on the first day; the last day keeps a `hidden` view | by name only | `end` (the field of the last day, required) |
+| `file` | A file, chosen or dropped | `format: binary`, or a field with `x-file` | `accept`, `maxSize` (bytes), `upload` (an uploader's name) |
+| `image` | A picture, shown small beside its name | a file field named like a picture (`avatar`, `logo`) or that accepts only images | as `file` |
 | `hidden` | Kept and sent, never drawn (a version, an ID) | read-only fields, `version` |  |
 
 Things worth knowing:
@@ -702,6 +711,11 @@ Things worth knowing:
 - **Options** go in the field view, next to `widget`: `{ name: "card", widget: "masked", options: { mask: "####-####-####-####" }, … }`. `ftg validate` reports a widget on a field it cannot hold (`WIDGET_TYPE_MISMATCH`) and a missing required option (`WIDGET_OPTION_MISSING`).
 - **A project-wide choice** goes in `ftg.config.ts`: `defaultWidgets: { date: "jalali-date" }` makes every newly generated date field a Persian calendar; `{ "multi-select": "transfer-list" }` works the same way. Existing form files are not touched.
 - **A list of IDs** (`roleIds`) is paired with the list of references it is read as (`roles: [{ id, name }]`), and loads its choices from the data source `role.options` (see [Choices from the API](#choices-from-the-api)).
+- **A long list gets a search box.** When the list endpoint of a reference is paged and has a search parameter (`q`, `search`), the field is a `lookup`: it shows the first choices, then asks the endpoint for what is typed. An edit form shows the name behind the ID from the record it loaded, so the chosen record does not have to be on the first page. `record-picker` is the same in a dialog, with a second line per record (the generated loader uses `email`, `code` or `description` when the rows have one).
+- **A reference not named after its records** (`accountManagerId` for a user): say where the choices come from in the spec with `x-options-from: listUsers` on the field. The loader and the search box follow.
+- **Files, two ways** (pick one per API, as the backend rules say). *With the form:* a `multipart/form-data` endpoint with `format: binary` fields is sent as form data; your API client gets a `FormData` body and must pass it on as it is. *Upload first:* a field that keeps a file's ID or address (marked with `x-file`) sends the file at once through the uploader named in `options.upload` and keeps what comes back. Register uploaders on the provider: `uploaders={{ files: async (file) => ({ value: url }) }}`. `x-file: { accept, maxBytes }` becomes the input's limits.
+- **A range of dates** is one control over two fields. Put `widget: "date-range", options: { end: "endDate" }` on the first day and change the last day's view to `widget: "hidden"`: both are sent under their own names, and an error of the last day shows under the control. `ftg validate` checks the pair.
+- **An object with fields of its own** (`address: { street, city }`) is a `group`: one input per field, described by `columns` like a line of a list. Errors, also the server's (`address.city`), land under the field they name. An optional object nobody filled in is left out of the request.
 - **Choices that depend on another field** (a city on its country): the spec says so with `x-depends-on`, the form file gets `dependsOn`, and the data source receives the form's values. When the other field changes, the choices are loaded again and a choice that is no longer offered is cleared.
 - **`tree-select`** needs a data source whose options say where they sit: `{ value, label, parent }`.
 - **`jalali-date`** opens its calendar under the box without a popover component, so it works with the UI kit the project already has. The same goes for `slider` (the browser's own range input) and the others: none of the inputs needs a new shadcn component.
@@ -726,4 +740,4 @@ npm run build     # tsup → dist/
 
 ## Not built yet
 
-Lookups with search for long lists of choices (a generated data source loads one page). Within stage 4: a pivot by more than one column each way, a pivot worked out by the server, one request for a whole batch (rows are saved one by one), and a warning before leaving the page with unsaved changes. Within stage 3: moving between cells with the arrow keys, a "reload or overwrite" choice on a conflict; in a grid of lines, rules per line (`visibleWhen`), reordering lines by dragging, and a list inside a line. Within stage 2: grouping by more than one column, grouping and totals calculated by the server, children loaded when a parent is opened, and which groups, parents and details are open is not kept in the URL. Also: a shared-package target in monorepos, `ftg api diff`, `ftg doctor`, file uploads and lists of plain values (tags). For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md).
+Searching inside a filter of a table or a list of several records (those load one page of choices). Within stage 4: a pivot by more than one column each way, a pivot worked out by the server, one request for a whole batch (rows are saved one by one), and a warning before leaving the page with unsaved changes. Within stage 3: moving between cells with the arrow keys, a "reload or overwrite" choice on a conflict; in a grid of lines, rules per line (`visibleWhen`), reordering lines by dragging, and a list inside a line. Within stage 2: grouping by more than one column, grouping and totals calculated by the server, children loaded when a parent is opened, and which groups, parents and details are open is not kept in the URL. Also: a shared-package target in monorepos, `ftg api diff` and `ftg doctor`. For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md).

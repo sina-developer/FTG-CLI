@@ -1,0 +1,221 @@
+openapi: 3.1.0
+info:
+  title: CRM API
+  version: 1.0.0
+  description: >
+    A small example for the inputs that are more than one box: a customer has an address (an
+    object with fields of its own), an account manager chosen from a long list of users that can
+    be searched, and a contract that runs from one day to another. A second endpoint takes a
+    document as a file, with a title beside it.
+servers:
+  - url: /api
+paths:
+  /customers:
+    get:
+      operationId: listCustomers
+      tags: [Customer]
+      summary: Customers, a page at a time
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: One page of customers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerPage' }
+    post:
+      operationId: createCustomer
+      tags: [Customer]
+      summary: Create a customer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerCreate' }
+      responses:
+        "201":
+          description: The created customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        "422": { $ref: '#/components/responses/ValidationError' }
+  /customers/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getCustomer
+      tags: [Customer]
+      responses:
+        "200":
+          description: One customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+    put:
+      operationId: updateCustomer
+      tags: [Customer]
+      summary: Replace a customer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerUpdate' }
+      responses:
+        "200":
+          description: The saved customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        "422": { $ref: '#/components/responses/ValidationError' }
+  /customers/{id}/documents:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: uploadCustomerDocument
+      tags: [Customer]
+      summary: Add a document to a customer
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/DocumentUpload' }
+      responses:
+        "201":
+          description: The stored document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        "422": { $ref: '#/components/responses/ValidationError' }
+  /users:
+    get:
+      operationId: listUsers
+      tags: [User]
+      summary: Users, a page at a time, searched by name or email
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: One page of users
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserPage' }
+components:
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
+  schemas:
+    Country:
+      type: string
+      enum: [IR, DE, TR]
+      x-enum-labels: { IR: Iran, DE: Germany, TR: Türkiye }
+    DocumentKind:
+      type: string
+      enum: [contract, invoice, other]
+    Reference:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    Address:
+      type: object
+      required: [street, city, country]
+      properties:
+        street: { type: string, maxLength: 120 }
+        city: { type: string, maxLength: 60 }
+        postalCode: { type: string, maxLength: 10 }
+        country: { $ref: '#/components/schemas/Country' }
+    User:
+      type: object
+      required: [id, name, email]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 80 }
+        email: { type: string, format: email }
+    UserPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/User' }
+        total: { type: integer }
+    Customer:
+      type: object
+      required: [id, name, address, accountManager, contractStart, contractEnd, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 120 }
+        email: { type: string, format: email }
+        accountManager: { $ref: '#/components/schemas/Reference' }
+        address: { $ref: '#/components/schemas/Address' }
+        contractStart: { type: string, format: date }
+        contractEnd: { type: string, format: date }
+        version: { type: integer, readOnly: true }
+    CustomerCreate:
+      type: object
+      required: [name, accountManagerId, address, contractStart, contractEnd]
+      properties:
+        name: { type: string, maxLength: 120 }
+        email: { type: string, format: email }
+        # Users are not named after this field, so the spec says where its choices come from.
+        accountManagerId: { type: string, format: uuid, x-options-from: listUsers }
+        address: { $ref: '#/components/schemas/Address' }
+        contractStart: { type: string, format: date }
+        contractEnd: { type: string, format: date }
+    CustomerUpdate:
+      type: object
+      required: [name, accountManagerId, address, contractStart, contractEnd, version]
+      properties:
+        name: { type: string, maxLength: 120 }
+        email: { type: string, format: email }
+        # Users are not named after this field, so the spec says where its choices come from.
+        accountManagerId: { type: string, format: uuid, x-options-from: listUsers }
+        address: { $ref: '#/components/schemas/Address' }
+        contractStart: { type: string, format: date }
+        contractEnd: { type: string, format: date }
+        version: { type: integer }
+    CustomerPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Customer' }
+        total: { type: integer }
+    DocumentUpload:
+      type: object
+      required: [file, title, kind]
+      properties:
+        file:
+          type: string
+          format: binary
+          x-file: { accept: [application/pdf, image/png, image/jpeg], maxBytes: 5242880 }
+        title: { type: string, maxLength: 120 }
+        kind: { $ref: '#/components/schemas/DocumentKind' }
+    Document:
+      type: object
+      required: [id, title, url]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        url: { type: string, format: uri }
+    ValidationError:
+      type: object
+      properties:
+        message: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+              code: { type: string }

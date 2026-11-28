@@ -91,7 +91,12 @@ export function buildFormTest(
       if (fields[name]?.type === "datetime") body[name] = raw(`new Date(${JSON.stringify(value)}).toISOString()`);
     }
   }
-  const todo = unsupported.length > 0 ? `no valid test value could be worked out for: ${unsupported.join(", ")}` : undefined;
+  const todo =
+    operation.encoding === "multipart"
+      ? "this endpoint takes form data, which this test does not read"
+      : unsupported.length > 0
+        ? `no valid test value could be worked out for: ${unsupported.join(", ")}`
+        : undefined;
   if (todo) {
     warnings.push({
       code: "TEST_VALUES_MISSING",

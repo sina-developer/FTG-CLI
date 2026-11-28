@@ -28,6 +28,14 @@ export type FtgInputProps = Common & {
   autoComplete?: string;
   dir?: "ltr" | "rtl" | "auto";
   maxLength?: number;
+  /** The earliest and latest value of a date box. */
+  min?: string | number;
+  max?: string | number;
+  /** A box that searches says so to a screen reader. */
+  role?: "combobox";
+  "aria-expanded"?: boolean;
+  "aria-controls"?: string;
+  "aria-autocomplete"?: "list";
   onChange?: (event: ChangeEvent<HTMLInputElement>) => void;
   onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
   onFocus?: (event: FocusEvent<HTMLInputElement>) => void;

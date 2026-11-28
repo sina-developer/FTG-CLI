@@ -8,7 +8,7 @@ import { builtinTableFeatures } from "../table-features/components";
 import type { RowDetailComponent, TableFeatureComponent } from "../table-features/types";
 import { builtinWidgets } from "../widgets/components";
 import { isFixedWidget, metasFor } from "../widgets/metas";
-import type { Option, Translate, WidgetComponent, WidgetMeta } from "../widgets/types";
+import type { Option, Translate, Uploader, WidgetComponent, WidgetMeta } from "../widgets/types";
 import { engineMessages, interpolate } from "./messages";
 import { optionsLoader } from "./options";
 
@@ -22,7 +22,7 @@ export type ApiClient = {
 };
 
 /** Loads the choices of a select-like field. `values` holds the current form values. */
-export type DataSource = (context: { field: string; values: Record<string, unknown> }) => Promise<Option[]> | Option[];
+export type DataSource = (context: { field: string; values: Record<string, unknown>; /** What the user typed into a field that searches. */ search?: string }) => Promise<Option[]> | Option[];
 
 /**
  * A hook returning the project's translator (next-intl, react-i18next…), or undefined to use the
@@ -50,6 +50,8 @@ export type FtgProviderProps = {
    * data source of the same name in `dataSources` replaces it.
    */
   options?: OptionsDef[];
+  /** Functions that send a file and give back what to store, by the name a `file` or `image` field gives in `options.upload`. */
+  uploaders?: Record<string, Uploader>;
   transforms?: TransformRegistry;
   /** Project cell types by name, for table columns. A project name never replaces a built-in one. */
   cells?: Record<string, CellComponent>;
@@ -79,6 +81,7 @@ type FtgContextValue = {
   /** Metadata of the built-in widgets in use: without those whose name the project draws itself. */
   widgetMeta: Record<string, WidgetMeta>;
   dataSources: Record<string, DataSource>;
+  uploaders: Record<string, Uploader>;
   transforms: TransformRegistry;
   cells: Record<string, CellComponent>;
   tableFeatures: Record<string, TableFeatureComponent>;
@@ -106,6 +109,7 @@ function layered(first: Record<string, DataSource>, second: Record<string, DataS
 const noTranslate: UseTranslate = () => () => undefined;
 const noAccess: Record<string, AccessDef> = {};
 const noRowDetails: Record<string, RowDetailComponent> = {};
+const noUploaders: Record<string, Uploader> = {};
 
 export function FtgProvider(props: FtgProviderProps) {
   const locale = props.locale ?? "en";
@@ -154,6 +158,7 @@ export function FtgProvider(props: FtgProviderProps) {
       widgets,
       widgetMeta,
       dataSources,
+      uploaders: props.uploaders ?? noUploaders,
       transforms,
       cells,
       tableFeatures,
@@ -163,7 +168,7 @@ export function FtgProvider(props: FtgProviderProps) {
       permissions: props.permissions,
       navigate: props.navigate ?? ((href: string) => window.location.assign(href)),
     }),
-    [props.ui, locale, t, props.apis, widgets, widgetMeta, dataSources, transforms, cells, tableFeatures, props.actions, props.rowDetails, props.navigate, props.access, props.permissions],
+    [props.ui, locale, t, props.apis, widgets, widgetMeta, dataSources, props.uploaders, transforms, cells, tableFeatures, props.actions, props.rowDetails, props.navigate, props.access, props.permissions],
   );
 
   return <FtgContext.Provider value={value}>{props.children}</FtgContext.Provider>;
@@ -179,8 +184,11 @@ export function useFtg(): FtgContextValue {
  * The same context with more data sources, for a part of the page that brings its own choices
  * (the input gallery). Not exported from the package: a project passes data sources to the provider.
  */
-export function FtgDataSources(props: { dataSources: Record<string, DataSource>; children?: ReactNode }) {
+export function FtgDataSources(props: { dataSources: Record<string, DataSource>; uploaders?: Record<string, Uploader>; children?: ReactNode }) {
   const parent = useFtg();
-  const value = useMemo<FtgContextValue>(() => ({ ...parent, dataSources: layered(props.dataSources, parent.dataSources) }), [parent, props.dataSources]);
+  const value = useMemo<FtgContextValue>(
+    () => ({ ...parent, dataSources: layered(props.dataSources, parent.dataSources), uploaders: props.uploaders ? { ...parent.uploaders, ...props.uploaders } : parent.uploaders }),
+    [parent, props.dataSources, props.uploaders],
+  );
   return <FtgContext.Provider value={value}>{props.children}</FtgContext.Provider>;
 }

@@ -93,6 +93,12 @@ The generator picks one per field from its type, format, name and what it is a l
 | `line-items` | A list of objects as a grid of lines, with computed columns and totals | list of objects |  |
 | `repeater` | A list of objects as cards, one small form per item | by name only (same `columns` as line-items) |  |
 | `key-value` | Free pairs of a name and a value | object with `additionalProperties` |  |
+| `group` | An object with fields of its own (an address), as a small form inside the form | object with fields | same `columns` as line-items |
+| `lookup` | One record chosen by searching: a box that asks the API as you type | a reference whose list is paged and has a search parameter |  |
+| `record-picker` | One record chosen in a dialog with a search box and a second line per record | by name only |  |
+| `date-range` | Two days as one control. Sits on the first day; the last day keeps a `hidden` view | by name only | `end` (the field of the last day, required) |
+| `file` | A file, chosen or dropped | `format: binary`, or a field with `x-file` | `accept`, `maxSize` (bytes), `upload` (an uploader's name) |
+| `image` | A picture, shown small beside its name | a file field named like a picture (`avatar`, `logo`) or that accepts only images | as `file` |
 | `hidden` | Kept and sent, never drawn (a version, an ID) | read-only fields, `version` |  |
 
 - Widget options go in the field view: `{ name: "card", widget: "masked", options: { mask: "####-####" }, … }`.
@@ -100,6 +106,10 @@ The generator picks one per field from its type, format, name and what it is a l
 - To change what the generator picks everywhere, set `defaultWidgets` in `ftg.config.ts` (`{ date: "jalali-date" }`) and generate; do not edit every form.
 - `multi-select`, `transfer-list`, `tree-select` and `select` on a relation need their data source ([wiring.md](wiring.md)): generated when the spec lists those records, registered by hand otherwise. Its name is the field without `Id`/`Ids` plus `.options`. `tree-select` options carry `parent`.
 - A long text with a format (`format: uri`, `maxLength: 500`) keeps the input of its format; only plain text over 255 characters becomes a `textarea`.
+- `lookup` is picked when the reference's list endpoint is paged and searchable; do not swap it for `select` on a long list. `record-picker` is the same data in a dialog (by name).
+- `file` / `image`: on a `binary` field the form is sent as form data (`operation.encoding: "multipart"`, the API client must pass a `FormData` body through). On any other field set `options.upload` to an uploader's name and register it ([wiring.md](wiring.md)).
+- `date-range`: two edits in the form file. First day: `widget: "date-range", options: { end: "<last day field>" }`. Last day: `widget: "hidden"` (keep the view, or the field is not sent).
+- `group` takes `columns` like `line-items`: one view per field of the object.
 - `dependsOn: ["countryId"]` on a field reloads its data source when that field changes (the loader gets `values`) and clears a choice that is no longer offered. The generator writes it from `x-depends-on` in the spec.
 - `repeater` takes the same `columns` as `line-items`: to turn a grid into cards, change only `widget`.
 
@@ -166,6 +176,9 @@ Server validation errors land on their fields by the API's conventions (see [wir
 - **"Add a field"**: it must exist in the spec for that operation. Update the spec, generate again (`--on-conflict keep` if the form was edited, then add the field view to the form file by hand; `new` to compare with a fresh version).
 - **"Use the Persian calendar"**: `widget: "jalali-date"` on the field, or `defaultWidgets: { date: "jalali-date" }` in `ftg.config.ts` for every form generated from then on. The value sent stays a Gregorian `YYYY-MM-DD`.
 - **"Let the user pick several"**: the field must be a list in the spec. A short enum gets `checkbox-group`, a long one or a list of IDs `multi-select`; `transfer-list` by name.
+- **"Let the user upload a file / a picture"**: the field must be `format: binary` in a `multipart/form-data` endpoint, or keep an ID/URL with an uploader (`widget: "file"` or `"image"`, `options: { upload: "files" }`).
+- **"One control for from/to dates"**: `date-range` on the first day with `options.end`, `hidden` on the last day.
+- **"The dropdown has thousands of entries"**: `widget: "lookup"` (or `record-picker`); the data source receives `search`.
 - **"Make this a dropdown from the API"**: `widget: "select"`, `dataSource: "<name>"`, and register the loader ([wiring.md](wiring.md)).
 - **"Show me the inputs" / "which input should I use?"**: `ftg preview --inputs`. For a page inside the app, render `<FtgGallery />` from `ftg/gallery` inside the provider ([wiring.md](wiring.md)).
 - **"Two columns / tabs / steps"**: change `layout` in the form file, or generate with `--layout`.

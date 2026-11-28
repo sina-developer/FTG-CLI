@@ -148,7 +148,9 @@ Pick **one** style per API and use it everywhere:
 - **With the form:** `multipart/form-data` body; file fields are `type: string, format: binary` (3.1 may use `contentMediaType`).
 - **Upload first:** `POST /files` returns `{ id }`; the form then sends `fileId`.
 
-Declare allowed types and the maximum size with `x-file` (section 11).
+Declare allowed types and the maximum size with `x-file` (section 11). In the upload-first style, put `x-file` on the field that keeps the ID or the address too (`avatarId`, `contractUrl`): it is what says the value stands for a file, so the form gets a file input and not a text box.
+
+A list that can be long gets a search box in forms when its endpoint both pages and takes a search parameter (`q`, `search`, `query`, `keyword` or `term`). Without the search parameter only the first page can be offered.
 
 ## 10. Lists, errors, concurrency
 
@@ -193,6 +195,7 @@ Use these only where plain OpenAPI cannot say it. They describe data, never UI.
 | `x-money` | Money field | `x-money: { unit: minor, currency: IRR }` or `{ unit: minor, currencyField: currency }` |
 | `x-enum-labels` | Enum schema | `x-enum-labels: { active: Active, suspended: Suspended }` |
 | `x-depends-on` | Field whose choices depend on other fields of the same body | `x-depends-on: [countryId]` on `cityId` |
+| `x-options-from` | Field that points at records its name does not say (`accountManagerId` for a user): the operationId of their list | `x-options-from: listUsers` on `accountManagerId` |
 | `x-file` | File field | `x-file: { accept: [image/png, application/pdf], maxBytes: 5242880 }` |
 
 Do not add widget, layout or color hints (`x-widget: radio`). The front end decides how things look.

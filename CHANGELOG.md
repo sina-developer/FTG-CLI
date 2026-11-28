@@ -2,6 +2,21 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.12.0
+
+The inputs that are more than one box.
+
+- **`lookup`:** one record chosen by searching. The data source receives what is typed (`search`); a generated one sends it through the list endpoint's search parameter. Picked for a reference whose list is paged and searchable, which until now got a dropdown of one page. An edit form shows the chosen record's name from the record it loaded.
+- **`record-picker`:** the same in a dialog, with a second line per record (`Option.description`). By name.
+- **`file` and `image`:** chosen or dropped. A `binary` field of a `multipart/form-data` endpoint keeps the file, and the form is sent as form data (`OperationDef.encoding`); any other field sends the file first through an uploader named in `options.upload` (new provider prop `uploaders`) and keeps what comes back. `x-file` in the spec becomes the limits.
+- **`date-range`:** two days as one control over two fields; the last day keeps a `hidden` view. By name.
+- **`group`:** an object with fields of its own (an address) as a small form inside the form. Picked for such objects, which until now fell back to a text box. Errors, also the server's, land under the field they name.
+- **`x-options-from`** on a field says which list its records come from when its name does not (`accountManagerId` → `listUsers`).
+- Titles and `x-enum-labels` of fields inside an object or a line of a list now reach their labels.
+- For widgets: `WidgetMeta.fields` (other fields a widget covers), `props.form` (values, set, error, record), `registry.uploaders`, and transform `fields` (steps for the fields of one object). The UI contract's `Input` may get `min`, `max`, `role` and three `aria-` attributes (shadcn's input takes them).
+- `ftg validate`: `FILE_NEEDS_UPLOADER`, `UPLOADER_UNREGISTERED`, `WIDGET_FIELD_UNKNOWN`, `WIDGET_FIELD_NOT_IN_FORM`. `fillForm` fills all six. `examples/crm-api.yaml` uses them.
+- The API client now may receive a `FormData` body (only from a form of a multipart endpoint): pass it on without a JSON content type.
+
 ## 0.11.0
 
 What a first real project ran into (a blog: posts with a category, an author and tags, in a new Next.js 16 app), and shadcn/ui on Base UI.

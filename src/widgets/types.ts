@@ -37,6 +37,11 @@ export type WidgetMeta = {
   requires?: string[];
   /** The `options` a newly generated view of this widget starts with, worked out from the field. */
   options?: (name: string, field: FieldDef) => Record<string, unknown> | undefined;
+  /**
+   * Other fields of the form this widget reads and writes (the end date of a range, named in the
+   * view's options). The field is drawn again when one of them changes.
+   */
+  fields?: (view: FieldView) => string[];
   /** Not drawn (still part of form state and the payload). */
   hidden?: boolean;
   /** Extra transform steps for a field using this widget, on top of the generator's defaults. */
@@ -47,12 +52,30 @@ export type WidgetMeta = {
  * One choice of a select-like field. `parent` is the value of the option it sits under, for a
  * widget that shows a hierarchy (`tree-select`); other widgets ignore it.
  */
-export type Option = { value: string; label: string; parent?: string };
+export type Option = { value: string; label: string; parent?: string; /** A second, smaller line where a widget has room for one. */ description?: string };
 
 export type Translate = (message: Message | string, params?: Record<string, unknown>) => string;
 
 /** Loads the choices of a select-like field. The same shape as a data source of the provider. */
-export type OptionLoader = (context: { field: string; values: Record<string, unknown> }) => Promise<Option[]> | Option[];
+export type OptionLoader = (context: { field: string; values: Record<string, unknown>; /** What the user typed into a field that searches (`lookup`, `record-picker`). */ search?: string }) => Promise<Option[]> | Option[];
+
+/**
+ * Sends one file somewhere (your storage, an upload endpoint) and gives back what the field
+ * stores for it: usually a URL or an ID. Registered by name on the provider (`uploaders`).
+ */
+export type Uploader = (file: File, context: { field: string }) => Promise<string | { value: string; name?: string; url?: string }>;
+
+/** What a widget that deals with more than its own field can reach of the form around it. */
+export type WidgetForm = {
+  /** The form's values right now. */
+  values: () => Record<string, unknown>;
+  /** Sets another field of the form (the end of a range of dates). */
+  set: (name: string, value: unknown) => void;
+  /** The error under another field, already translated; undefined when it has none. */
+  error: (name: string) => string | undefined;
+  /** The record being edited, as the API returned it. Undefined on a form that creates. */
+  record?: Record<string, unknown>;
+};
 
 /** Props every widget component receives. New optional props may be added in minor versions. */
 export type WidgetProps = {
@@ -83,7 +106,11 @@ export type WidgetProps = {
     dataSources: Record<string, OptionLoader>;
     /** The built-in metas this project sees: without the ones whose name the project draws itself. */
     metas?: Record<string, WidgetMeta>;
+    /** The provider's uploaders, for a widget that sends files. */
+    uploaders?: Record<string, Uploader>;
   };
+  /** The form around the field. Not given to a widget drawn inside another one (a cell of a grid of lines). */
+  form?: WidgetForm;
 };
 
 export type WidgetComponent = ComponentType<WidgetProps>;

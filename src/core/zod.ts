@@ -43,6 +43,10 @@ const required = {
 function baseSchema(field: FieldDef): z.ZodType {
   switch (field.type) {
     case "string": {
+      // A file: the file itself on its way to a multipart endpoint, or what an uploader gave back for it.
+      if (field.format === "binary") {
+        return z.custom<unknown>((value) => (typeof Blob !== "undefined" && value instanceof Blob) || (typeof value === "string" && value !== ""), errorKeys.required);
+      }
       let s = z.string(required);
       // Checks run in order and the first failure is shown, so "empty" comes before "wrong format".
       // A required string must not be empty, whether or not the spec says minLength: 1.

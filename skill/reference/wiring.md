@@ -43,6 +43,7 @@ import conventions from "@/ftg/apis/core/conventions";
 export const core: ApiClient = {
   conventions,
   request: async ({ method, path, body }) => {
+    // `body` is a FormData for a form with files (operation.encoding "multipart"): pass it on as it is, without a JSON content type.
     const response = await http(path, { method, body });        // the project's own fetch wrapper: base URL, auth, headers
     return { status: response.status, data: await response.json().catch(() => null) };
   },
@@ -60,6 +61,7 @@ export const core: ApiClient = {
 | `apis` | API clients by name | `operation.api`, `query.api` |
 | `options` | Choices ftg loads by itself, from `src/ftg/options.gen.ts` | `dataSource: "country.options"` on a field or filter |
 | `dataSources` | Option loaders the project wrote; one of the same name replaces a generated one | `dataSource: "country.options"` on a field |
+| `uploaders` | Functions that send a file and return what to store | `options: { upload: "files" }` on a `file` or `image` field |
 | `widgets` | Project inputs | `widget: "my-widget"` |
 | `cells` | Project table cells | `cell: "my-cell"` |
 | `tableFeatures` | Project toolbar items and footers | `{ name: "my-feature" }` in `features` |
@@ -93,6 +95,23 @@ export const dataSources: Record<string, DataSource> = {
 ```
 
 Then add `"country.options"` to `registry.dataSources` in `ftg.config.ts`. A loader returns `{ value: string, label: string }[]` and receives `{ field, values }`, so it can depend on other fields of the form (`dependsOn` on the field view reloads it).
+
+A loader also receives `search` when its field is a `lookup` or a `record-picker`: return what matches the typed text. A loader that ignores it still works; the list it returns is narrowed in the browser. A generated loader sends the text through the endpoint's search parameter.
+
+## Uploaders
+
+```tsx
+<FtgProvider
+  uploaders={{
+    files: async (file) => {
+      const { id, url } = await api.upload(file);   // your storage or upload endpoint
+      return { value: url, name: file.name };       // `value` is what the field stores and the form sends
+    },
+  }}
+>
+```
+
+Used by `file` and `image` fields that are not `binary` in the API ("upload first"). List the names under `registry.uploaders` in `ftg.config.ts`; `ftg validate` warns with `UPLOADER_UNREGISTERED` otherwise and fails with `FILE_NEEDS_UPLOADER` when such a field names none.
 
 ## Row actions
 

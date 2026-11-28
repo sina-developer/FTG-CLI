@@ -49,6 +49,8 @@ This creates the folder, adds the two imports (`src/widgets/metas.ts`, `src/widg
 6. Name it in `skill/reference/forms.md` and the README table (`tests/skill.test.ts` checks the first).
 7. `npm test`. Bump the minor version in `package.json` and `src/core/version.ts`, and add a `CHANGELOG.md` entry.
 
+A widget that deals with more than its own field says so in its meta with `fields: (view) => [...]` (the last day of a `date-range`). It then gets `props.form` (`values()`, `set(name, value)`, `error(name)`, `record`) and is drawn again when one of those fields changes. A widget that searches reads its data source from `props.registry.dataSources` and passes `search`; one that sends files reads `props.registry.uploaders`.
+
 ## Rules for the component
 
 - Draw only with `props.ui` and Tailwind token utilities (`gap-2`, `text-muted-foreground`). No imports from a UI kit, no arbitrary values.

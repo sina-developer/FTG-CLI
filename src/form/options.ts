@@ -14,15 +14,19 @@ function at(source: unknown, path: string): unknown {
  * (two dropdowns of the same form, a form and a filter) share one request.
  */
 export function optionsLoader(def: OptionsDef, apis: () => Record<string, ApiClient>): DataSource {
-  let pending: Promise<Option[]> | undefined;
-  return () => {
-    if (pending) return pending;
+  /** Requests on their way, by what was searched for ("" for the plain list). */
+  const pending = new Map<string, Promise<Option[]>>();
+  return (context) => {
+    // A search the endpoint cannot do is answered with the plain list; the widget narrows it itself.
+    const term = def.search && context?.search ? context.search.trim() : "";
+    const waiting = pending.get(term);
+    if (waiting) return waiting;
     const api = apis()[def.api];
     if (!api) {
       console.error(`ftg: data source "${def.name}" needs the API client named "${def.api}". Pass <FtgProvider apis={{ ${def.api}: { request } }}>.`);
       return [];
     }
-    const search = new URLSearchParams(Object.entries(def.query ?? {}).map(([name, value]) => [name, String(value)])).toString();
+    const search = new URLSearchParams([...Object.entries(def.query ?? {}).map(([name, value]) => [name, String(value)]), ...(term && def.search ? [[def.search.param, term]] : [])]).toString();
     const run = api.request({ method: "GET", path: search ? `${def.path}?${search}` : def.path }).then((response) => {
       if (response.status < 200 || response.status >= 300) {
         console.error(`ftg: data source "${def.name}": GET ${def.path} answered ${response.status}, so its fields have no choices.`);
@@ -35,13 +39,14 @@ export function optionsLoader(def: OptionsDef, apis: () => Record<string, ApiCli
         const record = row as Record<string, unknown>;
         const value = record[def.value];
         if (value === null || value === undefined) continue;
-        options.push({ value: String(value), label: String(record[def.label] ?? value) });
+        const description = def.description ? record[def.description] : undefined;
+        options.push({ value: String(value), label: String(record[def.label] ?? value), ...(description === null || description === undefined || description === "" ? {} : { description: String(description) }) });
       }
       return options;
     });
-    pending = run;
+    pending.set(term, run);
     const done = () => {
-      if (pending === run) pending = undefined;
+      if (pending.get(term) === run) pending.delete(term);
     };
     run.then(done, done);
     return run;

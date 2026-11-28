@@ -33,5 +33,11 @@
   "url": "0.9.0",
   "slug": "0.9.0",
   "repeater": "0.9.0",
-  "key-value": "0.9.0"
+  "key-value": "0.9.0",
+  "lookup": "0.12.0",
+  "record-picker": "0.12.0",
+  "file": "0.12.0",
+  "image": "0.12.0",
+  "date-range": "0.12.0",
+  "group": "0.12.0"
 }

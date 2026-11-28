@@ -34,6 +34,12 @@ import { Widget as UrlWidget } from "./url/widget";
 import { Widget as SlugWidget } from "./slug/widget";
 import { Widget as RepeaterWidget } from "./repeater/widget";
 import { Widget as KeyValueWidget } from "./key-value/widget";
+import { Widget as LookupWidget } from "./lookup/widget";
+import { Widget as RecordPickerWidget } from "./record-picker/widget";
+import { Widget as FileWidget } from "./file/widget";
+import { Widget as ImageWidget } from "./image/widget";
+import { Widget as DateRangeWidget } from "./date-range/widget";
+import { Widget as GroupWidget } from "./group/widget";
 import type { WidgetComponent } from "./types";
 
 export const builtinWidgets: Record<string, WidgetComponent> = {
@@ -72,4 +78,10 @@ export const builtinWidgets: Record<string, WidgetComponent> = {
   slug: SlugWidget,
   repeater: RepeaterWidget,
   "key-value": KeyValueWidget,
+  lookup: LookupWidget,
+  "record-picker": RecordPickerWidget,
+  file: FileWidget,
+  image: ImageWidget,
+  "date-range": DateRangeWidget,
+  group: GroupWidget,
 };

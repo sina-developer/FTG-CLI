@@ -6,7 +6,7 @@ import type { QueryDef, TableDef } from "../../core/table-types";
 import { accessKeys, type AccessDef } from "../../core/access";
 import { builtinTransforms } from "../../core/transforms";
 import { tableFeatureMetaByName } from "../../table-features/metas";
-import type { Condition, FormDef, ModelDef, OperationDef } from "../../core/types";
+import type { Condition, FieldDef, FieldView, FormDef, ModelDef, OperationDef } from "../../core/types";
 import { SCHEMA_FORMAT } from "../../core/version";
 import { isFixedWidget, widgetMetaByName } from "../../widgets/metas";
 import { projectMetaList, projectMetas } from "../project/widgets";
@@ -127,12 +127,32 @@ const formSchema = z.looseObject({
  * Whether a widget can do its job on a field: it holds that kind of value, and the view gives it
  * the options it cannot work without. Only widgets that say what they need are checked.
  */
-function widgetFit(view: { widget: string; options?: Record<string, unknown> }, field: { type: string } | undefined, at: Record<string, unknown>, where: string): Problem[] {
+type FitContext = { fields: Record<string, FieldDef>; views: Set<string>; uploaders: Set<string>; warnings: Problem[] };
+
+function widgetFit(view: { widget: string; options?: Record<string, unknown> }, field: FieldDef | undefined, at: Record<string, unknown>, where: string, context?: FitContext): Problem[] {
   const meta = projectMetas()[view.widget];
   const out: Problem[] = [];
   if (!meta) return out;
   if (field && meta.types && !(meta.types as string[]).includes(field.type)) {
     out.push({ ...at, code: "WIDGET_TYPE_MISMATCH", widget: view.widget, message: `Widget "${view.widget}" on ${where} cannot hold a field of type "${field.type}" (it is for: ${meta.types.join(", ")}).`, fix: `Use a widget made for "${field.type}" fields: ${widgetsFor(field.type).join(", ") || "a widget of your own"}.` });
+  }
+  // A widget that covers another field of the form (the last day of a range): that field must be there.
+  for (const other of context ? (meta.fields?.(view as FieldView) ?? []) : []) {
+    if (!context?.fields[other]) {
+      out.push({ ...at, code: "WIDGET_FIELD_UNKNOWN", widget: view.widget, message: `Widget "${view.widget}" on ${where} names "${other}", which is not a field of the form.`, fix: `Use one of: ${Object.keys(context?.fields ?? {}).join(", ")}.` });
+    } else if (!context.views.has(other)) {
+      out.push({ ...at, code: "WIDGET_FIELD_NOT_IN_FORM", widget: view.widget, message: `Widget "${view.widget}" on ${where} fills "${other}", but that field has no view, so it is not part of the form and would not be sent.`, fix: `Add { name: "${other}", widget: "hidden", label: … } to a section.` });
+    }
+  }
+  // A file that is not sent with the form has to be sent somewhere first.
+  if ((view.widget === "file" || view.widget === "image") && field) {
+    const binary = (field.type === "array" ? field.items?.format : field.format) === "binary";
+    const upload = view.options?.upload;
+    if (!binary && typeof upload !== "string") {
+      out.push({ ...at, code: "FILE_NEEDS_UPLOADER", widget: view.widget, message: `${where} is not a file in the API (format: binary), so widget "${view.widget}" has to send its file first and keep what comes back.`, fix: 'Add options: { upload: "<name>" } to the field and register an uploader of that name on the provider.' });
+    } else if (typeof upload === "string" && context && !context.uploaders.has(upload)) {
+      context.warnings.push({ ...at, code: "UPLOADER_UNREGISTERED", message: `${where} sends its file through uploader "${upload}", which is not registered yet.`, fix: `Pass <FtgProvider uploaders={{ "${upload}": upload }}> and list the name under registry.uploaders in ftg.config.ts.` });
+    }
   }
   for (const key of meta.requires ?? []) {
     const value = view.options?.[key];
@@ -583,12 +603,14 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
           if (!widgets.has(view.widget)) {
             errors.push({ ...at, code: "WIDGET_UNKNOWN", widget: view.widget, message: `Unknown widget "${view.widget}" on "${view.name}".`, fix: `Use a built-in widget (${Object.keys(widgetMetaByName).join(", ")}), or register yours and list it under registry.widgets in ftg.config.ts.` });
           }
-          errors.push(...widgetFit(view, operation.write.fields[view.name], at, `"${view.name}"`));
+          errors.push(...widgetFit(view, operation.write.fields[view.name], at, `"${view.name}"`, { fields: operation.write.fields, views: new Set(form.sections.flatMap((entry) => entry.fields.map((item) => item.name))), uploaders: new Set(config.registry?.uploaders ?? []), warnings }));
           if (view.dataSource && !dataSources.has(view.dataSource)) {
             warnings.push({ ...at, code: "DATA_SOURCE_UNREGISTERED", message: `"${view.name}" loads its options from data source "${view.dataSource}", which is not registered yet; the field will have no options.`, fix: unregisteredSource(view.dataSource) });
           }
           if (view.columns) {
-            const lineFields = operation.write.fields[view.name]?.items?.fields ?? {};
+            // The columns of a list describe a line of it; those of an object drawn field by field, the object itself.
+            const owner = operation.write.fields[view.name];
+            const lineFields = (owner?.type === "object" ? owner.fields : owner?.items?.fields) ?? {};
             const names = new Set(view.columns.map((column) => column.name));
             for (const column of view.columns) {
               const inLine = { ...at, column: column.name };

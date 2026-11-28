@@ -105,6 +105,27 @@ export const builtinTransforms: TransformRegistry = {
       return value.map((line) => (line !== null && typeof line === "object" ? applyToWrite(steps, line as Record<string, unknown>, registry) : line));
     },
   },
+  /**
+   * Runs `steps` on the fields of one object (an address inside a customer): what `items` does
+   * for every line of a list. An optional object whose fields are all empty is left out.
+   */
+  fields: {
+    since: "0.12.0",
+    toForm: (step, record, registry) => {
+      const inner = record[step.field];
+      if (inner === null || typeof inner !== "object" || Array.isArray(inner)) return inner;
+      const steps = Array.isArray(step.steps) ? (step.steps as TransformStep[]) : [];
+      return applyToForm(steps, inner as Record<string, unknown>, registry);
+    },
+    toWrite: (step, value, registry) => {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+      const steps = Array.isArray(step.steps) ? (step.steps as TransformStep[]) : [];
+      const out = applyToWrite(steps, value as Record<string, unknown>, registry);
+      const filled = Object.values(out).some((entry) => entry !== undefined && entry !== null && entry !== "" && !(Array.isArray(entry) && entry.length === 0));
+      if (!filled && !step.required) return step.nullable ? null : undefined;
+      return out;
+    },
+  },
   /** Persian/Arabic digits → ASCII. For phone, ID and code fields. */
   normalizeDigits: {
     since: "0.1.0",

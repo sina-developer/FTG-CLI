@@ -38,6 +38,39 @@ export function operationsOf(doc: Json): { path: string; method: Method; op: Jso
   return out;
 }
 
+const SEARCHES = ["q", "search", "query", "keyword", "term"];
+const PAGES = ["page", "pageNumber", "pageIndex", "page_number", "p", "offset", "skip"];
+const flat = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * The list endpoint whose rows are the records a `<base>Id` field points at: a GET on a
+ * collection named after it (`category` → GET /categories). Paths with parameters are left
+ * out: what goes into them is not known where a form asks for its choices.
+ */
+export function findListOf(doc: Json, base: string, operationId?: string): { path: string; op: Json; pathItem: Json } | undefined {
+  // The spec says which list it is: no guessing from the name.
+  if (operationId) return operationsOf(doc).find((entry) => entry.method === "get" && entry.op.operationId === operationId);
+  const wanted = [`${base}s`, base.endsWith("y") ? `${base.slice(0, -1)}ies` : "", `${base}es`, base].filter(Boolean).map(flat);
+  const candidates = operationsOf(doc)
+    .filter((entry) => entry.method === "get" && !entry.path.includes("{") && typeof entry.op.operationId === "string")
+    .map((entry) => ({ entry, rank: wanted.indexOf(flat(entry.path.split("/").filter(Boolean).pop() ?? "")) }))
+    .filter((candidate) => candidate.rank >= 0)
+    // The plural first, then the shorter path (`/categories` before `/admin/categories`).
+    .sort((a, b) => a.rank - b.rank || a.entry.path.length - b.entry.path.length);
+  return candidates[0]?.entry;
+}
+
+/** Whether that list is paged and can be searched: too long for a dropdown, and able to answer a search box. */
+function listSearches(doc: Json, base: string, operationId?: string): boolean {
+  const list = findListOf(doc, base, operationId);
+  if (!list) return false;
+  const names = [...((list.pathItem.parameters as unknown[]) ?? []), ...((list.op.parameters as unknown[]) ?? [])]
+    .map((entry) => deref(doc, entry).node)
+    .filter((node) => node.in === "query")
+    .map((node) => String(node.name));
+  return names.some((name) => SEARCHES.includes(name)) && names.some((name) => PAGES.includes(name));
+}
+
 function hasJsonBody(doc: Json, op: Json): boolean {
   const body = deref(doc, op.requestBody).node;
   return Boolean(body.content && typeof body.content === "object" && Object.keys(body.content as Json).length > 0);
@@ -72,6 +105,10 @@ export type FieldHints = {
   enumLabels?: Record<string, string>;
   /** `x-depends-on`: fields whose value decides this field's choices (a city depends on its country). */
   dependsOn?: string[];
+  /** `x-options-from`: operationId of the list the records this field points at come from. */
+  optionsFrom?: string;
+  /** The same hints for the fields of an object, or of the items of a list. */
+  inner?: Record<string, FieldHints>;
 };
 
 type Converted = { def: FieldDef; hints: FieldHints };
@@ -111,6 +148,8 @@ function finish(doc: Json, node: Json, name: string | undefined, required: boole
   const types = Array.isArray(node.type) ? (node.type as string[]) : node.type ? [String(node.type)] : [];
   const nullable = types.includes("null") || node.nullable === true;
   const rawType = types.find((type) => type !== "null") ?? (node.properties ? "object" : node.enum ? "string" : "string");
+  /** Titles and labels of the fields inside an object or the items of a list. */
+  let inner: Record<string, FieldHints> | undefined;
   const format = typeof node.format === "string" ? node.format : undefined;
 
   const def: FieldDef = { type: "string", required };
@@ -136,10 +175,18 @@ function finish(doc: Json, node: Json, name: string | undefined, required: boole
     def.type = "boolean";
   } else if (rawType === "array") {
     def.type = "array";
-    if (node.items && depth < 4) def.items = convert(doc, node.items, true, depth + 1).def;
+    if (node.items && depth < 4) {
+      const items = convert(doc, node.items, true, depth + 1);
+      def.items = items.def;
+      inner = items.hints.inner;
+    }
   } else if (rawType === "object") {
     def.type = "object";
-    if (depth < 4) def.fields = shapeFields(doc, node, depth + 1).fields;
+    if (depth < 4) {
+      const shape = shapeFields(doc, node, depth + 1);
+      def.fields = shape.fields;
+      inner = shape.hints;
+    }
     // An object with free keys (a map): `additionalProperties` says what each value is.
     const extra = node.additionalProperties;
     if (extra !== undefined && extra !== false && Object.keys(def.fields ?? {}).length === 0 && depth < 4) {
@@ -165,6 +212,7 @@ function finish(doc: Json, node: Json, name: string | undefined, required: boole
   if (node.example !== undefined) def.example = node.example;
 
   const hints: FieldHints = {};
+  if (inner && Object.values(inner).some((entry) => Object.keys(entry).length > 0)) hints.inner = inner;
   if (typeof node.title === "string") hints.title = node.title;
   if (typeof node.description === "string") hints.description = node.description;
   const labels = node["x-enum-labels"];
@@ -175,6 +223,13 @@ function finish(doc: Json, node: Json, name: string | undefined, required: boole
   const dependsOn = node["x-depends-on"];
   const parents = (Array.isArray(dependsOn) ? dependsOn : typeof dependsOn === "string" ? [dependsOn] : []).filter((entry): entry is string => typeof entry === "string" && entry !== "");
   if (parents.length > 0) hints.dependsOn = parents;
+  if (typeof node["x-options-from"] === "string" && node["x-options-from"] !== "") hints.optionsFrom = node["x-options-from"];
+  const file = node["x-file"];
+  if (file && typeof file === "object") {
+    const { accept, maxBytes } = file as { accept?: unknown; maxBytes?: unknown };
+    const kinds = (Array.isArray(accept) ? accept : typeof accept === "string" ? [accept] : []).filter((entry): entry is string => typeof entry === "string" && entry !== "");
+    def.file = { ...(kinds.length > 0 ? { accept: kinds } : {}), ...(typeof maxBytes === "number" && maxBytes > 0 ? { maxBytes } : {}) };
+  }
   return { def, hints };
 }
 
@@ -309,6 +364,9 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
         operation: operationId,
       });
     }
+    // An endpoint that takes files with its fields: the body travels as form data.
+    const media = (deref(doc, op.requestBody).node.content ?? {}) as Record<string, unknown>;
+    const multipart = !("application/json" in media) && "multipart/form-data" in media;
     const body = deref(doc, bodySchema).node;
     if ((body.oneOf || body.anyOf) && !body.properties) {
       throw new CliError({
@@ -376,6 +434,9 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
           idKey: "id",
           ...(related.fields.name ? { labelKey: "name" } : related.fields.title ? { labelKey: "title" } : {}),
           ...(relatedSchema ? { schema: relatedSchema } : {}),
+          // A long list that can be searched gets a search box in place of a dropdown of its first page.
+          ...(write.hints[name]?.optionsFrom ? { list: write.hints[name]?.optionsFrom } : {}),
+          ...(listSearches(doc, relationName, write.hints[name]?.optionsFrom) ? { lookup: true } : {}),
         };
       }
 
@@ -405,6 +466,20 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
       }
 
       toWrite.push(...(extra.toWrite ?? []));
+      // An object drawn field by field gets the form's steps for each of its fields, like one line of a list.
+      if (widget.name === "group" && field.type === "object") {
+        const innerRead = readFields[name]?.fields ?? {};
+        const innerToForm: TransformStep[] = [];
+        const innerToWrite: TransformStep[] = [];
+        for (const [sub, subField] of Object.entries(field.fields ?? {})) {
+          const subExtra = pickWidget(subField, sub, undefined, prefer).transforms?.(sub, subField) ?? {};
+          if (kind !== "create" && sub in innerRead) innerToForm.push({ kind: "copy", field: sub }, ...(subExtra.toForm ?? []));
+          innerToWrite.push(...(subExtra.toWrite ?? []));
+          if (subField.type !== "boolean") innerToWrite.push({ kind: "emptyToNull", field: sub, ...(subField.nullable ? { nullable: true } : {}), ...(subField.required ? { required: true } : {}) });
+        }
+        if (kind !== "create" && name in readFields) toForm.push({ kind: "fields", field: name, steps: innerToForm });
+        toWrite.push({ kind: "fields", field: name, steps: innerToWrite, ...(field.nullable ? { nullable: true } : {}), ...(field.required ? { required: true } : {}) });
+      }
       // A list of lines gets the same steps as the form itself, applied to the fields of each line.
       if (field.type === "array" && field.items?.type === "object") {
         const lineRead = readFields[name]?.items?.fields ?? {};
@@ -469,6 +544,7 @@ export function buildResource(spec: LoadedSpec, tag: string, operationIds: strin
       ...(readOperation ? { readOperation } : {}),
       toForm,
       toWrite,
+      ...(multipart ? { encoding: "multipart" as const } : {}),
       ...(validationErrorStatus.length > 0 ? { validationErrorStatus } : {}),
       // A PATCH changes what it is given and leaves the rest: only what the user changed is sent.
       ...(kind === "patch" ? { partial: true, ...(carried.length > 0 ? { alwaysSend: carried } : {}) } : {}),

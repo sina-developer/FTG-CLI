@@ -56,6 +56,19 @@ function steps(name: string, field: FieldDef, view: FieldView, metas: Metas): { 
     toForm.push({ kind: "items", field: name, steps: lineToForm });
     toWrite.push({ kind: "items", field: name, steps: lineToWrite });
   }
+  // An object drawn field by field: the same steps for each of its fields.
+  if (field.type === "object" && view.widget === "group") {
+    const innerToForm: TransformStep[] = [];
+    const innerToWrite: TransformStep[] = [];
+    const columns = new Map<string, LineColumnView>((view.columns ?? []).map((column) => [column.name, column]));
+    for (const [sub, subField] of Object.entries(field.fields ?? {})) {
+      const subExtra = metas[columns.get(sub)?.widget ?? "text"]?.transforms?.(sub, subField) ?? {};
+      innerToForm.push({ kind: "copy", field: sub }, ...(subExtra.toForm ?? []));
+      innerToWrite.push(...(subExtra.toWrite ?? []), ...emptyStep(sub, subField));
+    }
+    toForm.push({ kind: "fields", field: name, steps: innerToForm });
+    toWrite.push({ kind: "fields", field: name, steps: innerToWrite, ...(field.nullable ? { nullable: true } : {}), ...(field.required ? { required: true } : {}) });
+  }
   toWrite.push(...emptyStep(name, field));
   return { toForm, toWrite };
 }

@@ -46,7 +46,8 @@ export const galleryGroups: GalleryGroup[] = [
   { id: "choice", title: "One choice" },
   { id: "choices", title: "Several choices" },
   { id: "date", title: "Dates and time" },
-  { id: "structured", title: "Lists and maps" },
+  { id: "structured", title: "Lists, maps and objects" },
+  { id: "files", title: "Files" },
   { id: "other", title: "Other" },
 ];
 
@@ -75,6 +76,8 @@ export const galleryWidgets: Record<string, { group: string; picked: string }> =
   segmented: { group: "choice", picked: "By name: set `widget: \"segmented\"` on an enum with two to four short values." },
   "tree-select": { group: "choice", picked: "By name: set `widget: \"tree-select\"` on a field whose data source returns a `parent` per option." },
   switch: { group: "choice", picked: "Picked for booleans." },
+  lookup: { group: "choice", picked: "Picked for a field paired with a reference whose list endpoint is paged and has a search parameter." },
+  "record-picker": { group: "choice", picked: "By name: set `widget: \"record-picker\"` on a field that points at another record." },
 
   "checkbox-group": { group: "choices", picked: "Picked for a list of an enum with up to five values." },
   "multi-select": { group: "choices", picked: "Picked for a list of an enum with more values, and for a list of IDs paired with a list of references (`roleIds` with `roles`)." },
@@ -86,11 +89,16 @@ export const galleryWidgets: Record<string, { group: string; picked: string }> =
   datetime: { group: "date", picked: "Picked for the format `date-time`." },
   time: { group: "date", picked: "Picked for the formats `time` and `partial-time`." },
   month: { group: "date", picked: "Picked for the formats `month` and `year-month`." },
+  "date-range": { group: "date", picked: "By name: set `widget: \"date-range\"` on the first day, name the last day in `options.end`, and give that field a `hidden` view." },
   duration: { group: "date", picked: "Picked for the format `duration`, and for a number named like one (`durationMinutes`)." },
 
   "line-items": { group: "structured", picked: "Picked for a list of objects." },
   repeater: { group: "structured", picked: "By name: set `widget: \"repeater\"` on a list of objects." },
   "key-value": { group: "structured", picked: "Picked for an object with free keys (`additionalProperties` in the spec)." },
+  group: { group: "structured", picked: "Picked for an object with fields of its own." },
+
+  file: { group: "files", picked: "Picked for the format `binary`. On any other field: by name, with an uploader in `options.upload`." },
+  image: { group: "files", picked: "Picked for a `binary` field named like a picture (`avatar`, `logo`, `coverImage`)." },
 
   hidden: { group: "other", picked: "Picked for server-owned values that must be sent back, such as `version`." },
 };
@@ -127,6 +135,15 @@ const categories: Option[] = [
   { value: "business", label: "Business" },
   { value: "finance", label: "Finance", parent: "business" },
   { value: "sales", label: "Sales", parent: "business" },
+];
+
+const customers: Option[] = [
+  { value: "c-1", label: "Sara Ahmadi", description: "sara@example.com" },
+  { value: "c-2", label: "Omid Karimi", description: "omid@example.com" },
+  { value: "c-3", label: "Lena Vogel", description: "lena@example.com" },
+  { value: "c-4", label: "Jonas Weber", description: "jonas@example.com" },
+  { value: "c-5", label: "Sara Ahmadi", description: "s.ahmadi@example.org" },
+  { value: "c-6", label: "Mina Rahimi", description: "mina@example.com" },
 ];
 
 const contactFields: Record<string, FieldDef> = {
@@ -211,6 +228,17 @@ export const galleryStories: GalleryStory[] = [
   one("tree-select", { name: "accountId", label: "Ledger account", field: text(), view: { options: { leavesOnly: true } }, options: categories, sample: "finance" }, { variant: "leaves", title: "Only the last level can be chosen", note: "With `leavesOnly`, an item that has others under it is a heading." }),
   one("switch", { name: "active", label: "Active", field: { type: "boolean", required: true }, sample: true }),
 
+  one(
+    "lookup",
+    { name: "customerId", label: "Customer", field: text({ required: true, relation: { readField: "customer", idKey: "id", labelKey: "name", lookup: true } }), options: customers, sample: { id: "c-3", name: "Lena Vogel" } },
+    { note: "Type a few letters: the list is what the API answers for them. Here the examples' own list is narrowed; a generated form asks the list endpoint through its search parameter." },
+  ),
+  one(
+    "record-picker",
+    { name: "accountManagerId", label: "Account manager", field: text({ relation: { readField: "accountManager", idKey: "id", labelKey: "name" } }), options: customers, sample: { id: "c-1", name: "Sara Ahmadi" } },
+    { note: "The button opens a dialog with a search box. A second line per record tells two of the same name apart." },
+  ),
+
   // Several choices
   one("checkbox-group", { name: "channels", label: "Channels", field: listOf(oneOf(["email", "sms", "push"]), { minItems: 1 }), choices: labelled({ email: "Email", sms: "Text message", push: "App notification" }), sample: ["email", "push"] }, { note: "Untick both: the model asks for at least one." }),
   one("multi-select", { name: "topics", label: "Topics", field: listOf(oneOf(["design", "engineering", "product", "marketing", "sales", "finance", "operations"])), choices: labelled({ design: "Design", engineering: "Engineering", product: "Product", marketing: "Marketing", sales: "Sales", finance: "Finance", operations: "Operations" }), sample: ["design", "product"] }, { title: "The values of an enum" }),
@@ -234,6 +262,15 @@ export const galleryStories: GalleryStory[] = [
   one("datetime", { name: "publishAt", label: "Publish at", field: { type: "datetime", required: false }, sample: "2026-11-28T09:30:00.000Z" }, { note: "Typed in your local time, sent as UTC." }),
   one("time", { name: "startTime", label: "Start time", field: text({ format: "time" }), sample: "09:30" }),
   one("month", { name: "billingMonth", label: "Billing month", field: text({ format: "month" }), sample: "2026-11" }),
+  {
+    id: "date-range",
+    widget: "date-range",
+    note: "One control, two fields: both days are sent, each under its own name. The last day cannot be before the first.",
+    fields: [
+      { name: "startDate", label: "Stay", field: { type: "date", required: true }, view: { options: { end: "endDate" } }, sample: "2026-12-01" },
+      { name: "endDate", label: "End date", widget: "hidden", field: { type: "date", required: true }, sample: "2026-12-05" },
+    ],
+  },
   one("duration", { name: "leadTime", label: "Lead time", field: text({ format: "duration" }), sample: "PT1H30M" }, { title: "Kept as text", note: "A text field keeps an ISO 8601 duration." }),
   one("duration", { name: "durationMinutes", label: "Duration", field: whole({ minimum: 0 }), view: { options: { unit: "minutes" } }, sample: 90 }, { variant: "minutes", title: "Kept as minutes", note: "A number field keeps a count of `options.unit`: minutes, seconds or hours." }),
 
@@ -289,6 +326,31 @@ export const galleryStories: GalleryStory[] = [
     { note: "The same data as line-items, drawn as a card per item." },
   ),
   one("key-value", { name: "labels", label: "Labels", field: { type: "object", required: false, additional: text() }, sample: { team: "platform", tier: "gold" } }),
+
+  one(
+    "group",
+    {
+      name: "address",
+      label: "Address",
+      field: { type: "object", required: true, fields: { street: text({ required: true, maxLength: 120 }), city: text({ required: true, maxLength: 60 }), postalCode: text({ maxLength: 10 }), country: oneOf(["IR", "DE", "TR"], { required: true }) } },
+      view: {
+        columns: [
+          { name: "street", widget: "text", label: { key: "gallery.address.street", default: "Street" }, span: 2 },
+          { name: "city", widget: "text", label: { key: "gallery.address.city", default: "City" } },
+          { name: "postalCode", widget: "text", label: { key: "gallery.address.postalCode", default: "Postal code" } },
+          { name: "country", widget: "radio", label: { key: "gallery.address.country", default: "Country" }, choices: [{ value: "IR", label: { key: "gallery.address.country.IR", default: "Iran" } }, { value: "DE", label: { key: "gallery.address.country.DE", default: "Germany" } }, { value: "TR", label: { key: "gallery.address.country.TR", default: "Türkiye" } }] },
+        ],
+      },
+      sample: { street: "12 Valiasr St", city: "Tehran", postalCode: "1516", country: "IR" },
+    },
+    { note: "Clear the city: the message appears under that field, not under the whole address." },
+  ),
+
+  // Files
+  one("file", { name: "contract", label: "Contract", field: text({ required: true, format: "binary" }), view: { options: { accept: ".pdf,.docx", maxSize: 5 * 1024 * 1024 } } }, { title: "Sent with the form", note: "The field is a file in the API (`format: binary`), so the form is sent as form data with the file in it." }),
+  one("file", { name: "attachmentUrl", label: "Attachment", field: text({ format: "uri" }), view: { options: { upload: "files" } }, sample: "https://files.example.com/report-2026.pdf" }, { variant: "uploaded", title: "Uploaded first", note: "The field is a web address, so the file goes through the uploader named in `options.upload` as soon as it is chosen, and the address it gives back is what the form sends." }),
+  one("image", { name: "avatar", label: "Avatar", field: text({ format: "binary" }), view: { options: { maxSize: 2 * 1024 * 1024 } } }),
+  one("file", { name: "attachments", label: "Attachments", field: listOf(text({ format: "binary" }), { maxItems: 3 }) }, { variant: "several", title: "Several files", note: "A list in the API takes several files; the model's limit of three is kept." }),
 
   // Other
   one("hidden", { name: "version", label: "Version", field: whole({ required: true }), sample: 3 }, { note: "Nothing is drawn. The value the record came with is sent back." }),

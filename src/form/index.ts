@@ -14,4 +14,4 @@ export { evaluate, fieldState } from "./rules";
 export { engineMessages } from "./messages";
 export { optionsLoader } from "./options";
 export { builtinWidgets } from "../widgets/components";
-export type { WidgetProps, WidgetComponent, Option, Translate } from "../widgets/types";
+export type { WidgetProps, WidgetComponent, WidgetForm, Option, Translate, Uploader } from "../widgets/types";

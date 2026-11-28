@@ -487,17 +487,19 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
   // ---- choices of fields and filters that point at another record
   // Every data source the generated forms and tables name. Where the spec has a list of those
   // records, ftg writes how to load them; the rest stay the project's to write, and are named once.
-  const wantedSources = new Set<string>();
+  /** Each data source by name, with the list endpoint the spec names for it, if it does. */
+  const wantedSources = new Map<string, string | undefined>();
   for (const resource of prepared.resources) {
     for (const id of resource.requested) {
+      const written = resource.ir.operations[id]?.write.fields ?? {};
       for (const view of (resource.views[id] as FormView).sections.flatMap((section) => section.fields)) {
-        if (view.dataSource) wantedSources.add(view.dataSource);
-        for (const column of view.columns ?? []) if (column.dataSource) wantedSources.add(column.dataSource);
+        if (view.dataSource) wantedSources.set(view.dataSource, written[view.name]?.relation?.list ?? wantedSources.get(view.dataSource));
+        for (const column of view.columns ?? []) if (column.dataSource && !wantedSources.has(column.dataSource)) wantedSources.set(column.dataSource, undefined);
       }
     }
     for (const entry of resource.tables) {
-      for (const filter of entry.view.filters) if (filter.dataSource) wantedSources.add(filter.dataSource);
-      for (const view of entry.view.edit?.fields ?? []) if (view.dataSource) wantedSources.add(view.dataSource);
+      for (const filter of entry.view.filters) if (filter.dataSource && !wantedSources.has(filter.dataSource)) wantedSources.set(filter.dataSource, undefined);
+      for (const view of entry.view.edit?.fields ?? []) if (view.dataSource) wantedSources.set(view.dataSource, entry.view.edit?.operation.write.fields[view.name]?.relation?.list ?? wantedSources.get(view.dataSource));
     }
   }
   const generatedSources: { name: string; operation: string; file: string }[] = [];
@@ -508,8 +510,8 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
       if (known) optionFiles.set(file, known);
     }
   }
-  for (const name of [...wantedSources].sort()) {
-    const planned = planOptions(spec, name, api);
+  for (const name of [...wantedSources.keys()].sort()) {
+    const planned = planOptions(spec, name, api, wantedSources.get(name));
     if (!planned) continue;
     const file = path.join(loaded.layout.entityDir(checkName("entity", planned.entity)), "api", `${planned.fileName}.ts`);
     files.push({ path: file, rel: rel(file), content: optionsGenFile(planned, specSource), kind: "generated" });
@@ -524,7 +526,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
     files.push({ path: optionsIndex, rel: rel(optionsIndex), content: optionsIndexFile(entries), kind: "generated" });
   }
   const loadable = new Set([...[...optionFiles.values()].map((known) => known.name), ...(loaded.config.registry?.dataSources ?? [])]);
-  const unregistered = [...wantedSources].filter((name) => !loadable.has(name)).sort();
+  const unregistered = [...wantedSources.keys()].filter((name) => !loadable.has(name)).sort();
   if (firstOptions) {
     testWarnings.push({
       code: "OPTIONS_NOT_WIRED",

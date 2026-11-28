@@ -51,11 +51,11 @@ const isNumber = (field: FieldDef | undefined) => field?.type === "integer" || f
  * The columns of a list of lines: one per field of a line, with the widget each would get in a
  * form. A quantity and a unit price get a line total worked out from them, and a grand total under it.
  */
-export function lineColumns(resource: string, name: string, fields: Record<string, FieldDef>, say: (key: string, text: string) => void, prefer?: Record<string, string>): LineColumnView[] {
+export function lineColumns(resource: string, name: string, fields: Record<string, FieldDef>, say: (key: string, text: string) => void, prefer?: Record<string, string>, /** Titles and enum labels the spec gives the fields. */ hints: Record<string, { title?: string; enumLabels?: Record<string, string> }> = {}): LineColumnView[] {
   const columns: LineColumnView[] = Object.entries(fields).map(([sub, field]) => {
     const widget = pickWidget(field, sub, undefined, prefer);
     const key = `${resource}.field.${name}.${sub}`;
-    const label = humanize(sub.replace(/Id$/, "") || sub);
+    const label = hints[sub]?.title ?? humanize(sub.replace(/Id$/, "") || sub);
     const column: LineColumnView = { name: sub, widget: widget.name, label: { key, default: label } };
     if (widget.hidden) return column;
     say(key, label);
@@ -63,8 +63,9 @@ export function lineColumns(resource: string, name: string, fields: Record<strin
     if (values) {
       column.choices = values.map((value) => {
         const choiceKey = `${resource}.enum.${name}.${sub}.${value}`;
-        say(choiceKey, humanize(value));
-        return { value, label: { key: choiceKey, default: humanize(value) } };
+        const text = hints[sub]?.enumLabels?.[value] ?? humanize(value);
+        say(choiceKey, text);
+        return { value, label: { key: choiceKey, default: text } };
       });
     }
     if (field.relation) column.dataSource = dataSourceName(sub);
@@ -128,6 +129,20 @@ export function buildFormView(ir: ResourceIR, operationId: string, preset: Layou
           messages[key] = text;
         },
         ir.defaultWidgets,
+        hints[name]?.inner,
+      );
+    }
+    // An object with fields of its own is described the same way: one view per field of it.
+    if (field.type === "object" && widget.name === "group") {
+      view.columns = lineColumns(
+        ir.resource,
+        name,
+        field.fields ?? {},
+        (key, text) => {
+          messages[key] = text;
+        },
+        ir.defaultWidgets,
+        hints[name]?.inner,
       );
     }
     const options = widget.options?.(name, field);

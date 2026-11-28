@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Controller, useFormContext, useWatch } from "react-hook-form";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Controller, useFormContext, useFormState, useWatch } from "react-hook-form";
 import { freshEmpty } from "../core/form-values";
 import type { FieldDef, FieldView, Rule } from "../core/types";
 import { decodeMessage } from "../core/zod";
-import type { Option } from "../widgets/types";
+import type { Option, WidgetForm } from "../widgets/types";
 import { useFtg } from "./context";
 import { fieldState, ruleDependencies } from "./rules";
 
@@ -13,6 +13,9 @@ const spanClass: Record<number, string> = {
   3: "md:col-span-3",
   4: "md:col-span-4",
 };
+
+/** The record a form is editing, as the API returned it. A widget reads from it what the form's values do not keep (the name behind an ID). */
+export const FtgRecordContext = createContext<Record<string, unknown> | undefined>(undefined);
 
 function useOptions(view: FieldView, field: FieldDef): { options: Option[]; loading: boolean } {
   const { dataSources, t, widgetMeta } = useFtg();
@@ -85,10 +88,30 @@ export type FtgFieldProps = {
 
 /** One field: label, widget, help text and error, wired to form state. */
 export function FtgField({ view, field, rules, idPrefix, locked }: FtgFieldProps) {
-  const { ui, t, widgets, widgetMeta, dataSources, locale } = useFtg();
-  const { control, getValues } = useFormContext();
+  const { ui, t, widgets, widgetMeta, dataSources, uploaders, locale } = useFtg();
+  const { control, getValues, setValue } = useFormContext();
   const { options, loading } = useOptions(view, field);
-  const registry = useMemo(() => ({ widgets, dataSources, metas: widgetMeta }), [widgets, dataSources, widgetMeta]);
+  const registry = useMemo(() => ({ widgets, dataSources, metas: widgetMeta, uploaders }), [widgets, dataSources, widgetMeta, uploaders]);
+  const record = useContext(FtgRecordContext);
+
+  // A widget that covers more than its own field (a range of dates) is drawn again when the others change.
+  const others = widgetMeta[view.widget]?.fields?.(view) ?? [];
+  useWatch({ control, name: others });
+  const { errors: otherErrors } = useFormState({ control, name: others });
+  const form = useMemo<WidgetForm>(
+    () => ({
+      values: () => getValues(),
+      set: (name, value) => setValue(name, value, { shouldDirty: true, shouldTouch: true }),
+      error: (name) => {
+        const message = (otherErrors[name] as { message?: string } | undefined)?.message;
+        if (!message) return undefined;
+        const decoded = decodeMessage(message);
+        return t(decoded.key, decoded.params);
+      },
+      record,
+    }),
+    [getValues, setValue, otherErrors, t, record],
+  );
 
   // Re-render for rule changes only when a field the rules read changes.
   const dependencies = ruleDependencies(rules?.filter((rule) => rule.field === view.name));
@@ -117,7 +140,7 @@ export function FtgField({ view, field, rules, idPrefix, locked }: FtgFieldProps
       render={({ field: input, fieldState: status }) => {
         // A list of lines keeps an error of its own (too few lines) apart from the errors of its cells.
         const inside = status.error as unknown as { root?: { message?: string } } | undefined;
-        const error = status.error?.message ?? inside?.root?.message;
+        const error = (typeof status.error?.message === "string" ? status.error.message : undefined) ?? inside?.root?.message;
         const decoded = error ? decodeMessage(error) : undefined;
         const errorId = error ? `${id}-error` : undefined;
         const helpId = view.help ? `${id}-help` : undefined;
@@ -149,6 +172,7 @@ export function FtgField({ view, field, rules, idPrefix, locked }: FtgFieldProps
               locale={locale}
               errors={status.error}
               registry={registry}
+              form={form}
             />
             {view.help ? (
               <p id={helpId} className="text-sm text-muted-foreground">

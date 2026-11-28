@@ -15,6 +15,8 @@ export type TestUser = {
   clear: (element: Element) => Promise<void>;
   type: (element: Element, text: string) => Promise<void>;
   selectOptions: (element: Element, values: string | string[]) => Promise<void>;
+  /** Chooses files in a file input. Present on a user-event user; only needed for forms with files. */
+  upload?: (element: HTMLElement, files: File | File[]) => Promise<void>;
 };
 
 const defaultConvention: ValidationErrorConvention = {
@@ -45,8 +47,9 @@ export function createTestApi(baseUrl: string, conventions?: Conventions) {
     request: async ({ method, path, body }: { method: string; path: string; body?: unknown }) => {
       const response = await fetch(`${baseUrl}${path}`, {
         method,
-        headers: body === undefined ? undefined : { "content-type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        // Form data (an endpoint that takes files) goes as it is: the browser writes its own content type.
+        headers: body === undefined || body instanceof FormData ? undefined : { "content-type": "application/json" },
+        body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
       });
       const text = await response.text();
       let data: unknown = null;
@@ -140,6 +143,8 @@ async function fillWidget(user: TestUser, control: HTMLElement, value: unknown, 
   const root = control.closest<HTMLElement>("[data-ftg-widget]");
   const kind = root?.dataset.ftgWidget;
   if (!root || !kind) return false;
+  // A field inside an object drawn field by field is filled as what it is, not as the object around it.
+  if (kind === "group" && root !== control) return false;
   const list = Array.isArray(value) ? value.map(String) : [];
   const part = (selector: string, what: string) => until(() => root.querySelector<HTMLElement>(selector), `${what} of "${name}"`);
 
@@ -202,6 +207,40 @@ async function fillWidget(user: TestUser, control: HTMLElement, value: unknown, 
       control.dispatchEvent(new Event("input", { bubbles: true }));
       await until(() => ((control as HTMLInputElement).value === String(value ?? "") ? true : null), `the value of "${name}"`);
       return true;
+    }
+    case "lookup": {
+      // Opening the box lists the first choices; the one wanted is picked by its value.
+      await user.click(control);
+      await user.click(await part(`[data-ftg-option="${String(value)}"]`, `choice "${String(value)}"`));
+      return true;
+    }
+    case "record-picker": {
+      await user.click(await part("button", "the button"));
+      // The list is in a dialog, which a kit may draw outside the field.
+      await user.click(await until(() => document.querySelector<HTMLElement>(`[data-ftg-options] [data-ftg-option="${String(value)}"]`), `choice "${String(value)}" of "${name}"`));
+      return true;
+    }
+    case "file":
+    case "image": {
+      const files = (Array.isArray(value) ? value : [value]).filter((entry): entry is File => entry instanceof File);
+      if (files.length > 0 && user.upload) await user.upload(control as HTMLInputElement, (control as HTMLInputElement).multiple ? files : (files[0] as File));
+      return true;
+    }
+    case "group": {
+      for (const [key, entry] of Object.entries((value ?? {}) as Record<string, unknown>)) {
+        await fillControl(user, await part(`[id="${control.id}-${key}"]`, `field "${key}"`), entry, `${name}.${key}`);
+      }
+      return true;
+    }
+    case "date-range": {
+      // Both days at once ({ start, end }), or the first day alone.
+      if (value !== null && typeof value === "object") {
+        const range = value as { start?: unknown; end?: unknown };
+        if (range.start !== undefined) await retype(user, control, String(range.start));
+        if (range.end !== undefined) await retype(user, await part(`[id="${control.id}-end"]`, "the last day"), String(range.end));
+        return true;
+      }
+      return false;
     }
     case "key-value": {
       const entries = Object.entries((value ?? {}) as Record<string, unknown>);

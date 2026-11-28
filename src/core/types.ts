@@ -46,7 +46,17 @@ export type FieldDef = {
     schema?: string;
     /** A list of IDs (`roleIds`) paired with a list of references (`roles`) in the read shape. */
     many?: boolean;
+    /** operationId of the list endpoint these records come from, when the spec names it (`x-options-from`) because the field is not named after them. */
+    list?: string;
+    /** The list of these records is paged and can be searched: the field gets a box that searches, not a dropdown of one page. */
+    lookup?: boolean;
   };
+  /**
+   * What a file field accepts (`x-file`): kinds as media types or extensions, and the largest size
+   * in bytes. On a field that is not `binary` it also says the field holds a file's ID or address,
+   * sent first through an uploader.
+   */
+  file?: { accept?: string[]; maxBytes?: number };
   /** Fields of an object. */
   fields?: Record<string, FieldDef>;
   /** For an object with free keys (a map, `additionalProperties` in the spec): what each value is. */
@@ -92,6 +102,11 @@ export type OperationDef = {
   toWrite: TransformStep[];
   /** Statuses whose body is the API's validation error shape. */
   validationErrorStatus?: number[];
+  /**
+   * How the request body travels. `multipart`: as form data, for an endpoint that takes files with
+   * its fields (`multipart/form-data` in the spec); the API client gets a `FormData`. Default: JSON.
+   */
+  encoding?: "json" | "multipart";
   /**
    * Only the fields the user changed are sent, and a field that is absent means "leave it as it
    * is". Set for PATCH endpoints. Without it the whole request body is sent every time.
@@ -234,6 +249,10 @@ export type OptionsDef = {
   value: string;
   /** Key of a row that is shown. */
   label: string;
+  /** Key of a row shown as a second, smaller line where there is room for one (an email under a name). */
+  description?: string;
+  /** The query parameter that searches the list, when it has one. A lookup sends what is typed through it. */
+  search?: { param: string };
 };
 
 /** How a backend reports validation errors. Plain data, one per named API. */
@@ -282,6 +301,8 @@ export type FtgConfig = {
   registry?: {
     widgets?: string[];
     dataSources?: string[];
+    /** Names of the functions that send a file somewhere and give back what to store, for `file` and `image` fields. */
+    uploaders?: string[];
     transforms?: string[];
     cells?: string[];
     tableFeatures?: string[];

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { OptionsDef } from "../../core/types";
 import { PACKAGE_NAME, SCHEMA_FORMAT } from "../../core/version";
-import { operationsOf, type Diagnostic } from "../openapi/ir";
+import { findListOf, type Diagnostic } from "../openapi/ir";
 import { buildList } from "../openapi/list";
 import type { LoadedSpec } from "../openapi/load";
 import { CliError } from "../util/output";
@@ -27,22 +27,15 @@ export type OptionsPlan = {
   warnings: Diagnostic[];
 };
 
-const flat = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /**
  * The list endpoint whose rows are the records a `<base>Id` field points at: a GET on a
  * collection named after it (`category` → GET /categories). Paths with parameters are left
  * out: what goes into them is not known where a form asks for its choices.
  */
-export function findOptionsEndpoint(spec: LoadedSpec, base: string): string | undefined {
-  const wanted = [`${base}s`, base.endsWith("y") ? `${base.slice(0, -1)}ies` : "", `${base}es`, base].filter(Boolean).map(flat);
-  const candidates = operationsOf(spec.doc)
-    .filter((entry) => entry.method === "get" && !entry.path.includes("{") && typeof entry.op.operationId === "string")
-    .map((entry) => ({ entry, rank: wanted.indexOf(flat(entry.path.split("/").filter(Boolean).pop() ?? "")) }))
-    .filter((candidate) => candidate.rank >= 0)
-    // The plural first, then the shorter path (`/categories` before `/admin/categories`).
-    .sort((a, b) => a.rank - b.rank || a.entry.path.length - b.entry.path.length);
-  return candidates[0] ? String(candidates[0].entry.op.operationId) : undefined;
+export function findOptionsEndpoint(spec: LoadedSpec, base: string, operationId?: string): string | undefined {
+  const list = findListOf(spec.doc, base, operationId);
+  return list ? String(list.op.operationId) : undefined;
 }
 
 /**
@@ -50,10 +43,10 @@ export function findOptionsEndpoint(spec: LoadedSpec, base: string): string | un
  * the spec has no list endpoint for it, or its rows have nothing to show as a label: such a
  * data source stays the project's to write.
  */
-export function planOptions(spec: LoadedSpec, name: string, api: string): OptionsPlan | undefined {
+export function planOptions(spec: LoadedSpec, name: string, api: string, /** The list the spec names for it (`x-options-from`). */ from?: string): OptionsPlan | undefined {
   const base = name.replace(/\.options$/, "");
   if (base === name || base === "") return undefined;
-  const operationId = findOptionsEndpoint(spec, base);
+  const operationId = findOptionsEndpoint(spec, base, from);
   if (!operationId) return undefined;
   let list;
   try {
@@ -66,13 +59,16 @@ export function planOptions(spec: LoadedSpec, name: string, api: string): Option
   const label = LABEL_KEYS.find((key) => model.fields[key]);
   if (!label || !model.fields[query.rowId]) return undefined;
 
+  // A second line for where there is room: what tells two records of the same name apart.
+  const second = ["email", "code", "description", "subtitle"].find((key) => key !== label && model.fields[key]?.type === "string");
   const warnings: Diagnostic[] = [];
   let params: Record<string, string | number> | undefined;
   const pagination = query.pagination;
   if (pagination.style !== "none") {
     const size = Math.min(pagination.maxSize ?? MOST, MOST);
     params = pagination.style === "page" ? { [pagination.pageParam]: pagination.base, ...(pagination.sizeParam ? { [pagination.sizeParam]: size } : {}) } : { [pagination.offsetParam]: 0, [pagination.limitParam]: size };
-    warnings.push({
+    // A list that can be searched is not cut short: its fields get a search box that asks for the rest.
+    if (!query.search) warnings.push({
       code: "OPTIONS_FIRST_PAGE",
       operation: operationId,
       message: `"${name}" offers the first ${pagination.style === "page" && !pagination.sizeParam ? "page" : size} of ${query.path}: the endpoint pages, and a dropdown loads its choices once.`,
@@ -96,6 +92,8 @@ export function planOptions(spec: LoadedSpec, name: string, api: string): Option
       itemsPath: query.response.itemsPath,
       value: query.rowId,
       label,
+      ...(second ? { description: second } : {}),
+      ...(query.search ? { search: { param: query.search.param } } : {}),
     },
     warnings,
   };

@@ -34,6 +34,12 @@ import { meta as urlMeta } from "./url/meta";
 import { meta as slugMeta } from "./slug/meta";
 import { meta as repeaterMeta } from "./repeater/meta";
 import { meta as keyValueMeta } from "./key-value/meta";
+import { meta as lookupMeta } from "./lookup/meta";
+import { meta as recordPickerMeta } from "./record-picker/meta";
+import { meta as fileMeta } from "./file/meta";
+import { meta as imageMeta } from "./image/meta";
+import { meta as dateRangeMeta } from "./date-range/meta";
+import { meta as groupMeta } from "./group/meta";
 import type { WidgetMeta } from "./types";
 
 /** Order matters only for ties in `match`: the earlier entry wins. */
@@ -73,6 +79,12 @@ export const widgetMetas: WidgetMeta[] = [
   slugMeta,
   repeaterMeta,
   keyValueMeta,
+  lookupMeta,
+  recordPickerMeta,
+  fileMeta,
+  imageMeta,
+  dateRangeMeta,
+  groupMeta,
 ];
 
 export const widgetMetaByName: Record<string, WidgetMeta> = Object.fromEntries(

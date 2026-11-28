@@ -5,9 +5,9 @@ import { initialValues } from "../core/form-values";
 import type { FieldDef, FormDef, SectionView } from "../core/types";
 import { SCHEMA_FORMAT } from "../core/version";
 import { useFtg, type ApiResponse } from "./context";
-import { FtgField } from "./FtgField";
+import { FtgField, FtgRecordContext } from "./FtgField";
 import { useGuard } from "./guard";
-import { buildPath, buildPayload, defaultValidationErrors, FtgSubmitError, mapServerErrors } from "./submit";
+import { buildPath, buildPayload, defaultValidationErrors, FtgSubmitError, mapServerErrors, toFormData } from "./submit";
 
 const columnsClass: Record<number, string> = {
   1: "grid-cols-1",
@@ -115,9 +115,11 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
 
   const resolver = useCallback<Resolver<Values>>(
     async (values) => {
-      const { payload, errors, nested, unchanged } = buildPayload(operation, form.rules, values, transforms, excluded.current, baseline.current);
+      const { payload, errors, nested, inside, unchanged } = buildPayload(operation, form.rules, values, transforms, excluded.current, baseline.current);
       nothingChanged.current = unchanged;
       const merged: Record<string, unknown> = { ...errors };
+      // An object drawn field by field: an entry per field of it, and `root` for the object itself.
+      for (const [name, fields] of Object.entries(inside)) merged[name] = { ...fields, ...(errors[name] ? { root: errors[name] } : {}) };
       for (const [name, lines] of Object.entries(nested)) {
         // The shape react-hook-form uses for lists: an entry per line, and `root` for the list itself.
         merged[name] = Object.assign([...lines], errors[name] ? { root: errors[name] } : {});
@@ -162,7 +164,7 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
     const convention = api?.conventions?.validationErrors ?? defaultValidationErrors;
     const statuses = operation.validationErrorStatus ?? convention.status;
     if (statuses.includes(status) || convention.status.includes(status)) {
-      const mapped = mapServerErrors(data, convention, fieldNames, views.filter((view) => isObjectList(operation.write.fields[view.name])).map((view) => view.name));
+      const mapped = mapServerErrors(data, convention, fieldNames, views.filter((view) => isObjectList(operation.write.fields[view.name])).map((view) => view.name), views.filter((view) => isGroup(operation.write.fields[view.name])).map((view) => view.name));
       for (const [name, message] of Object.entries(mapped.fields)) {
         methods.setError(name, { type: "server", message });
       }
@@ -195,7 +197,8 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
           const response = await api.request({
             method: operation.method,
             path: buildPath(operation.path, params),
-            body: payload,
+            // An endpoint that takes files gets form data; the API client must pass it on as it is.
+            body: operation.encoding === "multipart" ? toFormData(payload) : payload,
           });
           if (response.status < 200 || response.status >= 300) {
             handleFailure(response.status, response.data);
@@ -315,6 +318,7 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
 
   return (
     <FormProvider {...methods}>
+     <FtgRecordContext.Provider value={record}>
       <form
         noValidate
         onSubmit={(event) => {
@@ -364,8 +368,14 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
           )}
         </div>
       </form>
+     </FtgRecordContext.Provider>
     </FormProvider>
   );
+}
+
+/** An object with fields of its own, drawn field by field: an error can belong to one of them. */
+function isGroup(field: FieldDef | undefined): boolean {
+  return field?.type === "object" && Object.keys(field.fields ?? {}).length > 0;
 }
 
 /** A list whose items are objects (lines, cards): an error can belong to one field of one item. */

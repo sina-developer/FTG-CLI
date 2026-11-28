@@ -100,7 +100,7 @@ describe("data sources", () => {
     const category = planOptions(loaded, "category.options", "core")!;
     expect(category).toMatchObject({ base: "category", entity: "category", exportName: "categoryOptions", fileName: "category.options.gen", warnings: [] });
     // The whole list in one answer: no page to ask for.
-    expect(category.def).toEqual({ format: 1, name: "category.options", api: "core", entity: "category", operation: "listCategories", path: "/categories", itemsPath: "", value: "id", label: "name" });
+    expect(category.def).toEqual({ format: 1, name: "category.options", api: "core", entity: "category", operation: "listCategories", path: "/categories", itemsPath: "", value: "id", label: "name", description: "description" });
 
     const author = planOptions(loaded, "author.options", "core")!;
     // A paged endpoint is asked for its largest page, and the limit is said out loud.

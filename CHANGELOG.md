@@ -2,6 +2,26 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.14.0
+
+Permissions, further, and three commands that look at a project as a whole. Additive: a project that uses none of it behaves as before.
+
+Permissions:
+
+- **A rule for a section of a form** (`sections` in the access file; `ftg access set <entity> --section <id> --view <key>`, or `<operationId>:<id>` for one form). A hidden section is not drawn, and its fields are neither checked nor sent.
+- **A rule for a named part of a table** (`slots`; `--slot`): the row details a `row-expand` feature names.
+- **Another user never sees what was loaded for the one before.** The permission adapter may say who its answers are for (`useScope`; `permissions.set(keys, scope)` and `setScope` on the store). The scope is part of every table query key; when it changes, the old queries are cancelled and removed, tables start over, and forms read their record again and drop what was typed.
+- **Strict mode** (`access: { strict: true }` in `ftg.config.ts`): `ftg validate` fails with `ACCESS_UNDECLARED` for every form, table and action that has no rule, is not covered by the entity's, and is not declared open (`public` in the access file; `ftg access set <entity> --public <names>`).
+- **`ftg access inventory`**: every place a rule can apply, with what it needs or that it is open, and what nothing has been said about.
+
+Commands:
+
+- **`ftg doctor`** checks installation, the UI kit, the stylesheet, stale or missing specs, that generated choices and access rules are imported by the app, tests, preview, the AI skill, and runs validate. Each problem has its fix; exit code 1 when something does not work.
+- **`ftg api diff`** compares the spec now with the generated contracts, endpoint by endpoint, and marks what breaks what is generated today. `--from` for another spec, `--exit-code` for CI. It writes nothing.
+- **Entities in a shared package of a monorepo:** `paths.entity` may point outside the app, and `imports` in `ftg.config.ts` says how that folder is imported (`{ "../../packages/domain/src": "@acme/domain" }`).
+
+Table query keys now start `["ftg", <scope>, <api>, <entity>, …]` (the scope is `""` when the app gives none). Code that invalidated ftg's queries by the old prefix `["ftg", <api>, <entity>]` should use `["ftg"]` or the new one.
+
 ## 0.13.0
 
 Tables and lines, further. Everything here is additive: tables and forms already generated behave as before.

@@ -8,8 +8,14 @@ import type { PermissionAdapter, PermissionStatus } from "../core/access";
  * form and table on screen follows.
  */
 export type PermissionStore = PermissionAdapter & {
-  /** The user's keys are known: replace the whole set and mark it ready. */
-  set: (granted: Iterable<string> | "all") => void;
+  /**
+   * The user's keys are known: replace the whole set and mark it ready. `scope` says who they are
+   * for (a user ID, with the company when there is one); when it differs from the last one, forms
+   * and tables drop what was loaded and typed for the previous user.
+   */
+  set: (granted: Iterable<string> | "all", scope?: string) => void;
+  /** Says who is looking now, when that is known before the keys are (sign-in, a company switch). */
+  setScope: (scope: string) => void;
   /** "loading" while the keys are fetched again, "error" when that failed. Both deny everything protected. */
   setStatus: (status: PermissionStatus) => void;
   /** Forget everything (sign-out, switching user): nothing is granted and the status is "loading". */
@@ -40,14 +46,23 @@ export function createPermissionStore(initial?: Iterable<string> | "all"): Permi
     listeners.add(listener);
     return () => void listeners.delete(listener);
   };
+  let scope = "";
   const readStatus = () => status;
   const readCheck = () => check;
+  const readScope = () => scope;
   return {
     useStatus: () => useSyncExternalStore(subscribe, readStatus, readStatus),
     useCheck: () => useSyncExternalStore(subscribe, readCheck, readCheck),
-    set(granted) {
+    useScope: () => useSyncExternalStore(subscribe, readScope, readScope),
+    set(granted, next) {
       check = checkFor(granted);
       status = "ready";
+      if (next !== undefined) scope = next;
+      emit();
+    },
+    setScope(next) {
+      if (next === scope) return;
+      scope = next;
       emit();
     },
     setStatus(next) {

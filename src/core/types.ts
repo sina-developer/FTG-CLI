@@ -289,6 +289,13 @@ export type FtgConfig = {
    * schema), `ui/` (a thin component) and `index.ts`; inside an entity it writes `model/`.
    */
   paths: { feature: string; entity: string };
+  /**
+   * How files in a folder outside the app are imported, for a monorepo that keeps its entities in
+   * a shared package: the folder (relative to the project root) and the name it is imported by.
+   * `{ "../../packages/domain/src": "@acme/domain" }` with `paths.entity: "../../packages/domain/src/entities/{entity}"`
+   * makes a form import its model from `@acme/domain/entities/user/model/user.model`.
+   */
+  imports?: Record<string, string>;
   /** Message catalogs folder, relative to the project root. */
   messages: string;
   locales: string[];
@@ -304,6 +311,12 @@ export type FtgConfig = {
    * Persian calendar. Only newly generated forms are affected.
    */
   defaultWidgets?: Record<string, string>;
+  /**
+   * `strict: true`: every generated form, table and action must say who may use it, by a rule
+   * in the entity's access file or by being listed there as `public`. `ftg validate` fails
+   * for the ones that say nothing. Without it, what has no rule is open to everyone.
+   */
+  access?: { strict?: boolean };
   /** Names registered by the project in `<root>/registry`. Lets `ftg validate` check references. */
   registry?: {
     widgets?: string[];

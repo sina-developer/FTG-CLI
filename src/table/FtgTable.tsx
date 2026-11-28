@@ -13,7 +13,7 @@ import {
 } from "@tanstack/react-table";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { cellMetaByName } from "../cells/metas";
-import { actionAllowed, allows, cellAllowed, columnAllowed, fieldDecision, recordCapabilities, rowActionAllowed, surfaceAllowed, type AccessDef } from "../core/access";
+import { actionAllowed, allows, cellAllowed, columnAllowed, fieldDecision, recordCapabilities, rowActionAllowed, slotAllowed, surfaceAllowed, type AccessDef } from "../core/access";
 import { initialValues } from "../core/form-values";
 import type { ColumnView, RowAction, TableDef } from "../core/table-types";
 import type { FieldDef, FieldView } from "../core/types";
@@ -21,7 +21,7 @@ import { tablePrimitives, type FtgTableUiContract, type FtgUiContract } from "..
 import { decodeMessage, errorKeys } from "../core/zod";
 import { SCHEMA_FORMAT } from "../core/version";
 import { useFtg } from "../form/context";
-import { useGuard, type Guard } from "../form/guard";
+import { useGuard, useScope, type Guard } from "../form/guard";
 import { buildPayload, defaultValidationErrors, mapServerErrors } from "../form/submit";
 import { useColumnOptions } from "../widgets/options";
 import { tableFeatureMetaByName } from "../table-features/metas";
@@ -106,7 +106,9 @@ function applyAccess(table: TableDef, guard: Guard): TableDef {
         // Editing in place saves through the update endpoint: no permission for it, no pencil.
         (feature.name !== "row-edit" || !table.edit || surfaceAllowed(access, table.edit.operation.id, can)) &&
         // The New button leads to the create form: no permission for that endpoint, no button.
-        (feature.name !== "create" || !table.query.create || surfaceAllowed(access, table.query.create.operationId, can)),
+        (feature.name !== "create" || !table.query.create || surfaceAllowed(access, table.query.create.operationId, can)) &&
+        // A details panel the app supplies under a name can have a rule of its own.
+        (feature.name !== "row-expand" || typeof feature.options?.slot !== "string" || slotAllowed(access, feature.options.slot, can)),
     ),
   };
 }
@@ -116,6 +118,18 @@ type GuardedProps = FtgTableProps & { access?: AccessDef; can: Guard["can"] };
 export function FtgTable(props: FtgTableProps) {
   const guard = useGuard(props.table.model.entity);
   const { t } = useFtg();
+  const scope = useScope();
+  const queryClient = useQueryClient();
+  const scoped = useRef(scope);
+  useEffect(() => {
+    const before = scoped.current;
+    if (before === scope) return;
+    scoped.current = scope;
+    // What was fetched for the previous user is cancelled and thrown away, not kept for when they come back.
+    const old = { predicate: (entry: { queryKey: readonly unknown[] }) => entry.queryKey[0] === "ftg" && entry.queryKey[1] === before };
+    void queryClient.cancelQueries(old);
+    queryClient.removeQueries(old);
+  }, [scope, queryClient]);
   const table = useMemo(() => applyAccess(props.table, guard), [props.table, guard.access, guard.can]);
   if (guard.access && guard.status === "loading") {
     return (
@@ -128,7 +142,8 @@ export function FtgTable(props: FtgTableProps) {
   if (guard.access && (guard.status !== "ready" || !surfaceAllowed(guard.access, props.table.query.id, guard.can))) return <>{props.deniedFallback ?? null}</>;
   const guarded = { ...props, table, access: guard.access, can: guard.can };
   // When permissions change which columns exist, the table starts over, so the remembered layout is fitted to them again.
-  const shape = table.columns.map((column) => column.name).join(",");
+  // It starts over for another user too: what was selected, typed or opened belongs to the one before.
+  const shape = `${scope}|${table.columns.map((column) => column.name).join(",")}`;
   return props.urlState === false ? <LocalStateTable key={shape} {...guarded} /> : <UrlStateTable key={shape} {...guarded} />;
 }
 
@@ -213,7 +228,9 @@ function TableView({ table, params, className, state, setState, access, can }: G
   };
   const requestPath = buildRequestPath(query, state, params);
   const firstPagePath = buildRequestPath(query, { ...state, page: 1 }, params);
-  const baseKey = ["ftg", query.api, query.entity, "list", query.id];
+  // The scope is part of every key, so rows fetched for one user are never shown to another.
+  const scope = useScope();
+  const baseKey = ["ftg", scope, query.api, query.entity, "list", query.id];
   const single = useQuery({ queryKey: [...baseKey, requestPath], queryFn: () => fetchPath(requestPath), placeholderData: keepPreviousData, enabled: !infinite });
   const many = useInfiniteQuery({
     queryKey: [...baseKey, "scroll", firstPagePath],
@@ -412,7 +429,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
           await handler(targets);
           // The action may have changed the rows: every list of this entity is loaded again.
           setSelection({});
-          await queryClient.invalidateQueries({ queryKey: ["ftg", query.api, query.entity] });
+          await queryClient.invalidateQueries({ queryKey: ["ftg", scope, query.api, query.entity] });
         } catch (error) {
           console.error(error);
           setNotice(t("ftg.table.actionFailed", { action: t(action.label) }));
@@ -448,7 +465,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
     setSelection({});
     if (failures > 0) setNotice(t("ftg.table.deleteFailed", { count: failures }));
     // Every list of this entity is now out of date.
-    await queryClient.invalidateQueries({ queryKey: ["ftg", query.api, query.entity] });
+    await queryClient.invalidateQueries({ queryKey: ["ftg", scope, query.api, query.entity] });
   };
 
   // ---- editing a row in place
@@ -628,7 +645,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
     const failures = Object.keys(failed).length;
     if (failures === 0) setBatchOn(false);
     setNotice(failures > 0 ? t("ftg.table.batchPartial", { saved, failed: failures }) : undefined);
-    await queryClient.invalidateQueries({ queryKey: ["ftg", query.api, query.entity] });
+    await queryClient.invalidateQueries({ queryKey: ["ftg", scope, query.api, query.entity] });
   };
   const shownError = (message: string) => {
     const decoded = decodeMessage(message);
@@ -671,7 +688,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
     const result = await sendDraft(draft, checked.payload);
     if (result.saved) {
       setEditing(null);
-      await queryClient.invalidateQueries({ queryKey: ["ftg", query.api, query.entity] });
+      await queryClient.invalidateQueries({ queryKey: ["ftg", scope, query.api, query.entity] });
       return;
     }
     // What the server refuses lands on its cell. Anything else is said above the table, and the typed values stay.
@@ -687,7 +704,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
     setConflict(false);
     setNotice(undefined);
     setEditing(null);
-    await queryClient.invalidateQueries({ queryKey: ["ftg", query.api, query.entity] });
+    await queryClient.invalidateQueries({ queryKey: ["ftg", scope, query.api, query.entity] });
   };
   /** After a conflict: read the row as it is now, put what was typed on top of it, and save that. */
   const overwriteConflict = async () => {
@@ -710,7 +727,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
         setConflict(false);
         setNotice(undefined);
         setEditing(null);
-        await queryClient.invalidateQueries({ queryKey: ["ftg", query.api, query.entity] });
+        await queryClient.invalidateQueries({ queryKey: ["ftg", scope, query.api, query.entity] });
         return;
       }
       setNotice(result.message);

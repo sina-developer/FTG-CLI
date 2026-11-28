@@ -6,6 +6,16 @@ const denyAll = () => false;
 /** Stands in when the project gave no adapter, so the same hooks run on every render. */
 const noAdapter: PermissionAdapter = { useStatus: () => "ready", useCheck: () => denyAll };
 const reported = new Set<string>();
+const noScope = () => "";
+
+/**
+ * Who the user's permissions are for right now ("" when the app does not say). Forms and tables
+ * keep what they load under it, and start over when it changes.
+ */
+export function useScope(): string {
+  const { permissions } = useFtg();
+  return (permissions?.useScope ?? noScope)();
+}
 
 export type Guard = {
   /** The entity's access rules, when it has any. */

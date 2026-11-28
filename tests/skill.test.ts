@@ -68,7 +68,7 @@ describe("the skill the package ships", () => {
     // Line endings follow the checkout (CRLF on Windows with autocrlf); the patterns below are written for LF.
     const cliSource = read(repoRoot, "src/cli/index.ts").replace(/\r\n/g, "\n");
     const commands = /subCommands: \{ ([^}]+) \},\n\}\);\n\nvoid runMain/.exec(cliSource)?.[1]?.split(", ") ?? [];
-    expect(commands).toEqual(["init", "create", "generate", "validate", "preview", "access", "skill"]);
+    expect(commands).toEqual(["init", "create", "generate", "validate", "preview", "access", "skill", "doctor", "api"]);
     for (const command of commands) expect(everything, `command ${command}`).toMatch(new RegExp(`ftg ${command}\\b`));
 
     const known = new Set([...cliSource.matchAll(/"?([a-z][a-z-]*)"?: \{ type: "(?:string|boolean)"/g)].map((match) => match[1] as string));

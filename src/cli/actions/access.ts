@@ -29,6 +29,9 @@ export const accessSchema = z.looseObject({
   operations: z.record(z.string(), requirementSchema).optional(),
   fields: z.record(z.string(), z.strictObject({ view: requirementSchema.optional(), edit: requirementSchema.optional(), create: requirementSchema.optional(), recordScoped: z.boolean().optional() })).optional(),
   actions: z.record(z.string(), z.strictObject({ use: requirementSchema, recordAction: z.string().min(1).optional() })).optional(),
+  sections: z.record(z.string(), requirementSchema).optional(),
+  slots: z.record(z.string(), requirementSchema).optional(),
+  public: z.union([z.literal(true), z.array(z.string().min(1))]).optional(),
   capabilitiesPath: z.string().min(1).optional(),
 });
 
@@ -104,6 +107,10 @@ export type EntityInfo = {
   writes: { id: string; kind: string; fields: Record<string, FieldDef>; /** Sends only changed fields. */ partial?: boolean; /** The API keeps what is missing from a request. */ keepsMissing?: boolean }[];
   /** Row actions and table features of the entity's tables. */
   actions: { id: string; what: "row action" | "table tool" }[];
+  /** Sections of the entity's forms, with the endpoint each form is of. */
+  sections: { id: string; operation: string }[];
+  /** Named parts the entity's tables take from the app (row details panels). */
+  slots: string[];
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object";
@@ -161,12 +168,15 @@ export async function discoverEntities(loaded: LoadedConfig): Promise<EntityInfo
     const operations = new Map<string, string>();
     const writes: EntityInfo["writes"] = [];
     const actions = new Map<string, EntityInfo["actions"][number]["what"]>();
+    const sections: EntityInfo["sections"] = [];
+    const slots = new Set<string>();
 
     for (const [id, operation] of Object.entries(source.operations ?? {})) {
       operations.set(id, operation.kind);
       if (operation.form) {
         const module = await tryImport(path.resolve(projectRoot, operation.form), projectRoot);
-        const form = Object.values(module ?? {}).find((value) => isObject(value) && isObject(value.operation) && Array.isArray(value.sections)) as { operation: { write?: { fields?: Record<string, FieldDef> }; partial?: boolean; ignoresUnauthorizedFields?: boolean } } | undefined;
+        const form = Object.values(module ?? {}).find((value) => isObject(value) && isObject(value.operation) && Array.isArray(value.sections)) as { sections?: { id?: string }[]; operation: { write?: { fields?: Record<string, FieldDef> }; partial?: boolean; ignoresUnauthorizedFields?: boolean } } | undefined;
+        for (const section of form?.sections ?? []) if (typeof section.id === "string") sections.push({ id: section.id, operation: id });
         const written = form?.operation.write?.fields;
         if (written) {
           writes.push({ id, kind: operation.kind, fields: written, partial: form?.operation.partial === true, keepsMissing: form?.operation.ignoresUnauthorizedFields === true });
@@ -176,7 +186,7 @@ export async function discoverEntities(loaded: LoadedConfig): Promise<EntityInfo
       if (operation.table) {
         const module = await tryImport(path.resolve(projectRoot, operation.table), projectRoot);
         const table = Object.values(module ?? {}).find((value) => isObject(value) && isObject(value.query) && Array.isArray(value.columns)) as
-          | { query: { remove?: { operationId?: string } }; edit?: { operation?: { id?: string; kind?: string; write?: { fields?: Record<string, FieldDef> }; partial?: boolean; ignoresUnauthorizedFields?: boolean } }; rowActions?: { id: string }[]; features?: { name: string }[] }
+          | { query: { remove?: { operationId?: string } }; edit?: { operation?: { id?: string; kind?: string; write?: { fields?: Record<string, FieldDef> }; partial?: boolean; ignoresUnauthorizedFields?: boolean } }; rowActions?: { id: string }[]; features?: { name: string; options?: { slot?: unknown } }[] }
           | undefined;
         const remove = table?.query.remove?.operationId;
         if (remove && !operations.has(remove)) operations.set(remove, "delete");
@@ -188,7 +198,10 @@ export async function discoverEntities(loaded: LoadedConfig): Promise<EntityInfo
           writes.push({ id: saved, kind: table?.edit?.operation?.kind ?? "update", fields: savedFields, partial: table?.edit?.operation?.partial === true, keepsMissing: table?.edit?.operation?.ignoresUnauthorizedFields === true });
         }
         for (const action of table?.rowActions ?? []) actions.set(action.id, "row action");
-        for (const feature of table?.features ?? []) if (!actions.has(feature.name)) actions.set(feature.name, "table tool");
+        for (const feature of table?.features ?? []) {
+          if (!actions.has(feature.name)) actions.set(feature.name, "table tool");
+          if (typeof feature.options?.slot === "string") slots.add(feature.options.slot);
+        }
       }
     }
 
@@ -206,6 +219,8 @@ export async function discoverEntities(loaded: LoadedConfig): Promise<EntityInfo
       operations: [...operations].map(([id, kind]) => ({ id, kind })),
       writes,
       actions: [...actions].map(([id, what]) => ({ id, what })),
+      sections,
+      slots: [...slots],
     });
   }
   return entities;
@@ -216,9 +231,13 @@ export type AccessChange =
   | { target: "entity"; view: string }
   | { target: "fields"; names: string[]; view?: string; edit?: string; create?: string; recordScoped?: boolean }
   | { target: "operations"; ids: string[]; require: string }
-  | { target: "actions"; ids: string[]; require: string; recordAction?: string };
+  | { target: "actions"; ids: string[]; require: string; recordAction?: string }
+  | { target: "sections"; ids: string[]; view: string }
+  | { target: "slots"; ids: string[]; view: string }
+  /** For strict mode: these endpoints and actions are for everyone who can see the entity. "*" is all of them. */
+  | { target: "public"; names: string[] };
 
-export type AccessRemoval = { view?: boolean; fields?: string[]; operations?: string[]; actions?: string[]; all?: boolean };
+export type AccessRemoval = { view?: boolean; fields?: string[]; operations?: string[]; actions?: string[]; sections?: string[]; slots?: string[]; public?: string[]; all?: boolean };
 
 const quote = (text: string) => `"${text}"`;
 
@@ -233,6 +252,9 @@ export function equivalentAccessCommand(entity: string, change: AccessChange): s
     if (change.create) parts.push("--create", quote(change.create));
     if (change.recordScoped) parts.push("--record-scoped");
   } else if (change.target === "operations") parts.push("--operation", change.ids.join(","), "--require", quote(change.require));
+  else if (change.target === "sections") parts.push("--section", change.ids.join(","), "--view", quote(change.view));
+  else if (change.target === "slots") parts.push("--slot", change.ids.join(","), "--view", quote(change.view));
+  else if (change.target === "public") parts.push("--public", change.names.join(","));
   else {
     parts.push("--action", change.ids.join(","), "--require", quote(change.require));
     if (change.recordAction) parts.push("--record-action", quote(change.recordAction));
@@ -244,21 +266,30 @@ const filled = <T extends object>(record: T | undefined): T | undefined => (reco
 
 /** Same data, keys in one fixed order, so the file reads the same whoever wrote it. */
 function ordered(access: AccessDef): AccessDef {
-  const { format, entity, view, operations, fields, actions, capabilitiesPath, ...rest } = access;
+  const { format, entity, view, operations, fields, actions, sections, slots, public: open, capabilitiesPath, ...rest } = access;
   const orderedFields = Object.fromEntries(
     Object.entries(fields ?? {}).map(([name, rule]): [string, FieldAccess] => [name, { view: rule.view, edit: rule.edit, create: rule.create, recordScoped: rule.recordScoped || undefined }]),
   );
   const orderedActions = Object.fromEntries(Object.entries(actions ?? {}).map(([id, rule]): [string, ActionAccess] => [id, { use: rule.use, recordAction: rule.recordAction }]));
-  const all = { format, entity, view, operations: filled(operations), fields: filled(orderedFields), actions: filled(orderedActions), capabilitiesPath, ...rest };
+  const all = { format, entity, view, operations: filled(operations), fields: filled(orderedFields), actions: filled(orderedActions), sections: filled(sections), slots: filled(slots), public: open === true || (Array.isArray(open) && open.length > 0) ? open : undefined, capabilitiesPath, ...rest };
   // Nothing that is not set is kept, so the object is the same in the file and in --json.
   return JSON.parse(JSON.stringify(all)) as AccessDef;
 }
 
 /** An access file with no rule left limits nothing, so it is removed instead of kept empty. */
-const limitsNothing = (access: AccessDef) => !access.view && !filled(access.operations) && !filled(access.fields) && !filled(access.actions);
+const limitsNothing = (access: AccessDef) => !access.view && !filled(access.operations) && !filled(access.fields) && !filled(access.actions) && !filled(access.sections) && !filled(access.slots) && access.public === undefined;
 
 /** The rules of one entity as lines of text. */
 export function describeAccess(access: AccessDef): string[] {
+  const more = [
+    ...Object.entries(access.sections ?? {}).map(([id, requirement]) => `section ${id}: needs ${formatRequirement(requirement)} to be seen`),
+    ...Object.entries(access.slots ?? {}).map(([id, requirement]) => `slot ${id}: needs ${formatRequirement(requirement)}`),
+    ...(access.public === true ? ["public: everything not limited above is open to whoever can see the entity"] : Array.isArray(access.public) && access.public.length > 0 ? [`public: ${access.public.join(", ")}`] : []),
+  ];
+  return [...describeRules(access), ...more];
+}
+
+function describeRules(access: AccessDef): string[] {
   const rows: [string, string][] = [];
   if (access.view) rows.push(["see the entity", formatRequirement(access.view)]);
   for (const [id, requirement] of Object.entries(access.operations ?? {})) rows.push([`endpoint ${id}`, formatRequirement(requirement)]);
@@ -455,6 +486,23 @@ export async function runAccessSet(options: AccessSetOptions): Promise<CommandRe
         if (change.recordScoped !== undefined) rule.recordScoped = change.recordScoped;
         next.fields[name] = rule;
       }
+    } else if (change.target === "sections") {
+      // "main", or "updateUser:main" for the form of one endpoint only.
+      unknown("form section", "SECTION_UNKNOWN", change.ids, [...new Set(info.sections.flatMap((section) => [section.id, `${section.operation}:${section.id}`]))]);
+      next.sections ??= {};
+      for (const id of change.ids) next.sections[id] = parseRequirement(change.view, { entity, section: id.split(":").pop() as string });
+    } else if (change.target === "slots") {
+      next.slots ??= {};
+      for (const id of change.ids) {
+        if (!info.slots.includes(id)) warnings.push({ code: "ACCESS_SLOT_UNUSED", message: `No table of "${entity}" has a part named "${id}" yet, so this rule limits nothing for now.`, fix: info.slots.length > 0 ? `Known names: ${info.slots.join(", ")}.` : 'A slot is the name a table gives its row details: { name: "row-expand", options: { slot: "…" } }.' });
+        next.slots[id] = parseRequirement(change.view, { entity, slot: id });
+      }
+    } else if (change.target === "public") {
+      if (change.names.includes("*")) next.public = true;
+      else {
+        unknown("endpoint or action", "SURFACE_UNKNOWN", change.names, [...info.operations.map((operation) => operation.id), ...info.actions.map((action) => action.id)]);
+        next.public = next.public === true ? true : [...new Set([...(next.public ?? []), ...change.names])];
+      }
     } else if (change.target === "operations") {
       unknown("endpoint", "OPERATION_UNKNOWN", change.ids, info.operations.map((operation) => operation.id));
       next.operations ??= {};
@@ -497,8 +545,8 @@ export async function runAccessRemove(options: AccessRemoveOptions): Promise<Com
   const { remove } = options;
   const warnings: Problem[] = [];
   const removed: string[] = [];
-  if (!remove.all && !remove.view && !remove.fields?.length && !remove.operations?.length && !remove.actions?.length) {
-    throw new CliError({ code: "MISSING_FLAG", message: "Nothing to remove was named.", fix: "Pass --view, --field <names>, --operation <ids>, --action <ids>, or --all to lift every limit of the entity." });
+  if (!remove.all && !remove.view && !remove.fields?.length && !remove.operations?.length && !remove.actions?.length && !remove.sections?.length && !remove.slots?.length && !remove.public?.length) {
+    throw new CliError({ code: "MISSING_FLAG", message: "Nothing to remove was named.", fix: "Pass --view, --field <names>, --operation <ids>, --action <ids>, --section <ids>, --slot <names>, --public <names>, or --all to lift every limit of the entity." });
   }
   let next: AccessDef | undefined = info.access ? structuredClone(info.access) : undefined;
   if (next && remove.all) {
@@ -520,6 +568,15 @@ export async function runAccessRemove(options: AccessRemoveOptions): Promise<Com
     drop("field", next.fields, remove.fields);
     drop("endpoint", next.operations, remove.operations);
     drop("action", next.actions, remove.actions);
+    drop("section", next.sections, remove.sections);
+    drop("slot", next.slots, remove.slots);
+    // No longer called public: back to needing a rule (or to being reported in strict mode).
+    if (remove.public?.length && next.public !== undefined) {
+      const left = remove.public.includes("*") || next.public === true ? [] : next.public.filter((name) => !remove.public?.includes(name));
+      if (left.length > 0) next.public = left;
+      else delete next.public;
+      removed.push(`public ${remove.public.join(", ")}`);
+    }
     if (limitsNothing(next)) next = undefined;
   }
   if (!info.access) warnings.push({ code: "NOTHING_TO_REMOVE", message: `"${info.entity}" has no access rules.` });
@@ -554,7 +611,7 @@ export async function runAccessList(options: { cwd: string; entity?: string }): 
     rules: info.access ? describeAccess(info.access) : [],
     keys: info.access ? accessKeys(info.access) : [],
     // What a rule can name, so a script or an agent does not have to guess.
-    available: { fields: info.fields, operations: info.operations.map((operation) => operation.id), actions: info.actions.map((action) => action.id) },
+    available: { fields: info.fields, operations: info.operations.map((operation) => operation.id), actions: info.actions.map((action) => action.id), sections: [...new Set(info.sections.map((section) => section.id))], slots: info.slots },
   }));
   return {
     ok: true,
@@ -562,6 +619,66 @@ export async function runAccessList(options: { cwd: string; entity?: string }): 
     index: relativePosix(loaded.projectRoot, indexPath(loaded)),
     entities,
     keys: [...new Set(entities.flatMap((entry) => entry.keys))].sort(),
+  };
+}
+
+export type Surface = {
+  entity: string;
+  kind: "entity" | "form" | "table" | "endpoint" | "section" | "field" | "action" | "slot";
+  name: string;
+  /** What it needs, as text (`a+b`, `a|b`); null when nothing is asked. */
+  requirement: string | null;
+  /**
+   * - `limited`: it has a rule of its own.
+   * - `inherited`: no rule of its own, but the entity as a whole has one.
+   * - `public`: declared open to everyone who can see the entity.
+   * - `open`: nothing says who may use it.
+   */
+  status: "limited" | "inherited" | "public" | "open";
+};
+
+/**
+ * Every place of the generated forms and tables where a permission can apply (the entity, each
+ * form and table, each form section, field, row action, table tool and slot), with what it
+ * needs today. The list a team goes through when it decides who may do what.
+ */
+export async function runAccessInventory(options: { cwd: string; entity?: string }): Promise<CommandResult> {
+  const loaded = await loadConfig(findProjectRoot(options.cwd));
+  const chosen = options.entity ? [(await find(loaded, options.entity)).info] : await discoverEntities(loaded);
+  const strict = loaded.config.access?.strict === true;
+  const surfaces: Surface[] = [];
+  for (const info of chosen) {
+    const access = info.access;
+    const entity = info.entity;
+    const isPublic = (name: string) => access?.public === true || (Array.isArray(access?.public) && access.public.includes(name));
+    const add = (kind: Surface["kind"], name: string, requirement: Requirement | undefined, fallback: Surface["status"]) =>
+      surfaces.push({ entity, kind, name, requirement: requirement ? formatRequirement(requirement) : null, status: requirement ? "limited" : fallback });
+    const under = (name: string): Surface["status"] => (isPublic(name) ? "public" : access?.view ? "inherited" : "open");
+    add("entity", entity, access?.view, access?.public === true ? "public" : "open");
+    for (const operation of info.operations) add(operation.kind === "list" ? "table" : operation.kind === "delete" ? "endpoint" : "form", operation.id, access?.operations?.[operation.id], under(operation.id));
+    for (const section of info.sections) {
+      const own = access?.sections?.[`${section.operation}:${section.id}`] ?? access?.sections?.[section.id];
+      add("section", `${section.operation}:${section.id}`, own, access?.view || access?.operations?.[section.operation] ? "inherited" : "open");
+    }
+    for (const name of info.fields) {
+      const rule = access?.fields?.[name];
+      const parts = [rule?.view ? `see: ${formatRequirement(rule.view)}` : "", rule?.edit ? `change: ${formatRequirement(rule.edit)}` : "", rule?.create ? `set when creating: ${formatRequirement(rule.create)}` : "", rule?.recordScoped ? "each record decides too" : ""].filter(Boolean);
+      surfaces.push({ entity, kind: "field", name, requirement: parts.length > 0 ? parts.join("; ") : null, status: parts.length > 0 ? "limited" : access?.view ? "inherited" : "open" });
+    }
+    for (const action of info.actions) add("action", action.id, access?.actions?.[action.id]?.use, isPublic(action.id) ? "public" : "open");
+    for (const slot of info.slots) add("slot", slot, access?.slots?.[slot], access?.view ? "inherited" : "open");
+  }
+  const count = (status: Surface["status"]) => surfaces.filter((surface) => surface.status === status).length;
+  // What strict mode would refuse: a form, table or action nobody said anything about.
+  const undeclared = surfaces.filter((surface) => surface.status === "open" && (surface.kind === "form" || surface.kind === "table" || surface.kind === "endpoint" || surface.kind === "action"));
+  return {
+    ok: true,
+    command: "access inventory",
+    strict,
+    surfaces,
+    summary: { total: surfaces.length, limited: count("limited"), inherited: count("inherited"), public: count("public"), open: count("open") },
+    undeclared: undeclared.map((surface) => ({ entity: surface.entity, kind: surface.kind, name: surface.name })),
+    keys: [...new Set(chosen.flatMap((info) => (info.access ? accessKeys(info.access) : [])))].sort(),
   };
 }
 

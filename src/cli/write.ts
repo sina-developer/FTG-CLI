@@ -73,9 +73,9 @@ export async function commit(items: PlanItem[]): Promise<string[]> {
   const todo = items.filter((item) => writesOwnPath(item.action) || item.action === "new");
   if (todo.length === 0) return written;
   // The project root is what is left of a path once its project-relative part is taken off.
-  const first = todo[0] as PlanItem;
-  const projectRoot = first.path.slice(0, first.path.length - first.rel.length);
-  const lock = await takeWriteLock(projectRoot);
+  // A file inside the project says where the project is (one in a shared package beside it does not).
+  const inside = todo.find((item) => !item.rel.startsWith("..") && item.path.split(path.sep).join("/").endsWith(item.rel));
+  const lock = inside ? await takeWriteLock(inside.path.slice(0, inside.path.length - inside.rel.length)) : { release: async () => {} };
   try {
     for (const item of todo) {
       const target = item.action === "new" ? `${item.path}.new` : item.path;

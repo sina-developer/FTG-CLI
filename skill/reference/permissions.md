@@ -48,7 +48,7 @@ import { access } from "@/ftg/access.gen";
 export const permissions = createPermissionStore();     // starts "loading": nothing protected is drawn
 
 // after sign-in, and whenever the user, tenant or role changes
-permissions.set(await api.myPermissions());             // string[] of keys; every form and table follows
+permissions.set(await api.myPermissions(), user.id);    // string[] of keys, and who they are for; every form and table follows
 // permissions.reset() on sign-out, permissions.setStatus("error") when loading them failed
 
 <FtgProvider access={access} permissions={permissions} …>
@@ -93,6 +93,16 @@ A row that does not answer is denied.
 ## Limited fields and saving
 
 A field the user may not change is never sent. With a `PATCH` endpoint that is safe: absent means unchanged. With a `PUT` endpoint the record goes out without that field, so `ftg validate` warns (`ACCESS_FULL_UPDATE`). Fix it by generating the form from the PATCH endpoint, or, only if the backend really keeps the stored value of a missing field, by setting `ignoresUnauthorizedFields: true` in the api file. Do not set that flag to make the warning go away.
+
+The second argument of `set` (or `permissions.setScope(id)`) is the scope: a user ID, with the company or tenant when there is one. When it changes, tables fetch again and drop what was cached, selected or being edited, and forms start over. Always pass it in an app where the user or tenant can change without a full page load. An adapter of the project's own gets the same by adding `useScope`.
+
+## Sections, slots, strict mode
+
+- `sections: { pay: { key } }` hides a form section (by section id; `updateUser:pay` for one form). Its fields are neither validated nor sent.
+- `slots: { history: { key } }` limits a named part of a table: the row details a `row-expand` feature names in `options.slot`.
+- `public: ["listUsers", "export"]` or `public: true` declares forms, tables and actions open on purpose. Only strict mode reads it.
+- Strict mode is `access: { strict: true }` in `ftg.config.ts`: `ftg validate` then fails with `ACCESS_UNDECLARED` for every form, table and action that has no rule, is not covered by the entity's `view`, and is not public. Do not switch it on for a user; if it is on, fix each error with the `ftg access set` command in its `fix`, asking which key or whether public is meant.
+- `ftg access inventory --json` lists every place with its status (`limited`, `inherited`, `public`, `open`) and `undeclared`: use it to answer "what is not protected?".
 
 ## Checks
 

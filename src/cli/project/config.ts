@@ -7,7 +7,7 @@ import type { FtgConfig } from "../../core/types";
 import { PACKAGE_NAME } from "../../core/version";
 import { CliError } from "../util/output";
 import { printTs } from "../util/print-ts";
-import { DEFAULT_PATHS, layoutOf, tsAliases, type Layout } from "./layout";
+import { DEFAULT_PATHS, layoutOf, projectImportAliases, setProjectImports, tsAliases, type Layout } from "./layout";
 
 export const CONFIG_FILE = "ftg.config.ts";
 
@@ -51,7 +51,7 @@ function corePath(): string {
 export async function importProjectModule(file: string, projectRoot?: string): Promise<Record<string, unknown>> {
   const aliases = projectRoot ? Object.fromEntries(tsAliases(projectRoot).map((alias) => [alias.prefix, alias.dir])) : {};
   const jiti = createJiti(file, {
-    alias: { ...aliases, [PACKAGE_NAME]: corePath() },
+    alias: { ...aliases, ...projectImportAliases(), [PACKAGE_NAME]: corePath() },
     moduleCache: false,
     fsCache: false,
     interopDefault: false,
@@ -115,6 +115,8 @@ export async function loadConfig(projectRoot: string): Promise<LoadedConfig> {
   }
   // From here on the CLI sees the built-in widgets as this project does.
   setProjectWidgets(config.registry?.widgets);
+  // And imports files of a shared package the way the project does.
+  setProjectImports(projectRoot, config.imports);
   // A config without path templates gets the default feature/entity layout.
   config.paths = { ...DEFAULT_PATHS, ...config.paths };
   return {

@@ -98,12 +98,34 @@ export function tsAliases(projectRoot: string): Alias[] {
   return aliases.sort((a, b) => b.dir.length - a.dir.length);
 }
 
+// Folders the project imports by a package name (`imports` in ftg.config.ts), longest first.
+let mapped: { dir: string; name: string }[] = [];
+
+/** Called when the project's config is loaded. */
+export function setProjectImports(projectRoot: string, imports: Record<string, string> | undefined): void {
+  mapped = Object.entries(imports ?? {})
+    .map(([folder, name]) => ({ dir: path.resolve(projectRoot, folder), name }))
+    .sort((a, b) => b.dir.length - a.dir.length);
+}
+
+/** The same folders as import aliases, for loading the project's files. */
+export function projectImportAliases(): Record<string, string> {
+  return Object.fromEntries(mapped.map((entry) => [entry.name, entry.dir]));
+}
+
 /**
  * The import specifier for `target` (a file path without extension) as written in `fromFile`.
  * Across folders it uses the project's alias (`@/entities/user/...`) when there is one, so
  * generated imports look like hand-written ones; inside a folder tree it stays relative.
  */
 export function importSpecifier(projectRoot: string, fromFile: string, target: string, preferAlias: boolean): string {
+  // A file of a shared package is imported by the package's name from anywhere outside that package.
+  for (const entry of mapped) {
+    const inside = path.relative(entry.dir, target);
+    const fromInside = path.relative(entry.dir, fromFile);
+    if (inside.startsWith("..") || path.isAbsolute(inside) || !(fromInside.startsWith("..") || path.isAbsolute(fromInside))) continue;
+    return inside === "" ? entry.name : `${entry.name}/${inside.split(path.sep).join("/")}`;
+  }
   if (preferAlias) {
     for (const alias of tsAliases(projectRoot)) {
       const inside = path.relative(alias.dir, target);

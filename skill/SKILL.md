@@ -36,6 +36,8 @@ ftg generate table --from <spec> --operation listUsers [--features search+filter
 ftg access set <entity> --field salary --view "{entity}.{field}.view" --edit "{entity}.{field}.edit" --json
 ftg access list [entity] --json
 ftg validate --json
+ftg doctor --json                                 # setup, wiring, stale specs: each problem with its fix
+ftg api diff --json                               # what changed in the spec since generation; writes nothing
 ftg preview <feature> --no-open --json            # prints a URL; runs until stopped
 ftg preview --inputs --no-open --json             # a page with every input type, live
 ftg skill                                         # reinstall this skill after upgrading ftg
@@ -108,6 +110,7 @@ Provider props, the API client contract, data sources, row actions, translations
 
 ## When something is wrong
 
+- Start with `ftg doctor --json`: it checks installation, wiring, the stylesheet, stale specs and runs validate, and every entry that is not `ok` has a `fix`.
 - `ftg validate --json` → fix each entry of `errors` using its `fix`. Warnings do not fail the run but usually mean something is not wired (`DATA_SOURCE_UNREGISTERED`, `ACTION_UNREGISTERED`).
 - "no API client named …": the name in `apis={{ … }}` must match the schema's `operation.api` or `query.api`.
 - "tables need these components in ftg.ui.ts": run `ftg generate table` again; it adds them or prints the lines to add.

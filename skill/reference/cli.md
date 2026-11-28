@@ -89,12 +89,32 @@ ftg access set user --view user.view --json
 ftg access set user --field salary,bonus --view "{entity}.{field}.view" --edit "{entity}.{field}.edit" --json
 ftg access set user --operation updateUser --require user.update --json
 ftg access set user --action delete --require "user.delete|admin.all" --record-action delete --json
-ftg access remove user --field bonus --json        # or --view, --operation, --action, --all
+ftg access set user --section pay --view user.pay.view --json       # a form section; updateUser:pay for one form only
+ftg access set user --slot history --view user.history --json       # a named part of a table (row details)
+ftg access set user --public listUsers,export --json                # strict mode: open to whoever can see the entity; "*" for all
+ftg access remove user --field bonus --json        # or --view, --operation, --action, --section, --slot, --public, --all
 ftg access list [user] --json                      # rules, what can be named, every key in use
+ftg access inventory [user] --json                 # every place a rule can apply, with its status, and what nothing was said about
 ftg access sync --json                             # rebuild the index after moving access files by hand
 ```
 
 A requirement is one key, all of several (`a+b`) or any of several (`a|b`). `{entity}`, `{field}`, `{operation}` and `{action}` are filled in. `ftg access set` with no rule flags is a wizard and needs a terminal: always pass flags.
+
+## ftg doctor
+
+```bash
+ftg doctor --json
+```
+
+Checks the whole setup and writes nothing: `checks: [{ id, status: "ok" | "warn" | "fail", message, fix }]` and `summary`. Exit code 1 when a check fails. Ids: `config`, `package`, `peers`, `ui-file`, `ui-kit`, `styles`, `spec` (or `spec:<entity>` when its spec changed or is gone), `options`, `access`, `tests`, `preview`, `skill`, `next`, `validate`. Run it first when something does not render, and after upgrading ftg.
+
+## ftg api diff
+
+```bash
+ftg api diff [entity] [--from <spec>] [--exit-code] --json
+```
+
+The spec now against the generated contracts: `changes: [{ entity, operation?, where: "form" | "table" | "entity", field?, code, message, breaking }]`, `summary` and `upToDate`. `breaking` means what is generated today does not work against that spec until it is generated again. `--from` compares with another spec file; `--exit-code` exits 1 on any difference. It never writes: to follow the spec, run the generate command again.
 
 ## ftg preview
 

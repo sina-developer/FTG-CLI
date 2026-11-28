@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { FormProvider, useForm, type FieldErrors as RhfErrors, type Resolver } from "react-hook-form";
-import { fieldDecision, recordCapabilities, surfaceAllowed, type FieldDecision } from "../core/access";
+import { fieldDecision, recordCapabilities, sectionAllowed, surfaceAllowed, type FieldDecision } from "../core/access";
 import { initialValues } from "../core/form-values";
 import type { FieldDef, FormDef, SectionView } from "../core/types";
 import { SCHEMA_FORMAT } from "../core/version";
 import { useFtg, type ApiResponse } from "./context";
 import { FtgField, FtgRecordContext } from "./FtgField";
-import { useGuard } from "./guard";
+import { useGuard, useScope } from "./guard";
 import { lineRules } from "./rules";
 import { buildPath, buildPayload, defaultValidationErrors, FtgSubmitError, mapServerErrors, toFormData } from "./submit";
 
@@ -42,6 +42,8 @@ type Values = Record<string, unknown>;
 export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, warnOnLeave, deniedFallback, className }: FtgFormProps) {
   const { ui, t, apis, transforms, widgetMeta } = useFtg();
   const idPrefix = useId();
+  // Who the permissions are for. What is loaded and typed belongs to that user.
+  const scope = useScope();
   const operation = form.operation;
   if (!operation || typeof operation !== "object") {
     throw new Error(`ftg: form "${form.id}" has no operation. Pass the feature's api definition as \`operation\`.`);
@@ -93,7 +95,7 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readPath, Boolean(api)]);
+  }, [readPath, Boolean(api), scope]);
 
   const record = initial ?? loaded;
   const defaults = useMemo<Values>(() => {
@@ -105,10 +107,12 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
   const mode = operation.kind === "create" ? "create" : "edit";
   // The record itself can refuse to be changed (an approved invoice, say).
   const recordLocked = mode === "edit" && recordCapabilities(guard.access, record)?.update === false;
-  const decisions = useMemo<Record<string, FieldDecision>>(
-    () => Object.fromEntries(views.map((view) => [view.name, fieldDecision(guard.access, view.name, mode, guard.can, record)])),
-    [views, guard.access, guard.can, mode, record],
-  );
+  // A section this user may not see is not drawn, and its fields count as hidden: neither checked nor sent.
+  const shownSections = useMemo(() => form.sections.filter((section) => sectionAllowed(guard.access, operation.id, section.id, guard.can)), [form.sections, guard.access, guard.can, operation.id]);
+  const decisions = useMemo<Record<string, FieldDecision>>(() => {
+    const shown = new Set(shownSections.flatMap((section) => section.fields.map((view) => view.name)));
+    return Object.fromEntries(views.map((view) => [view.name, shown.has(view.name) ? fieldDecision(guard.access, view.name, mode, guard.can, record) : "hidden"]));
+  }, [views, shownSections, guard.access, guard.can, mode, record]);
   // A field the user may not see or change is neither validated nor sent.
   const excluded = useRef<ReadonlySet<string>>(new Set());
   excluded.current = new Set(views.filter((view) => recordLocked || decisions[view.name] !== "enabled").map((view) => view.name));
@@ -149,6 +153,21 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordKey]);
 
+  // Another user, or the same one in another company: nothing loaded or typed for the previous one stays.
+  const scoped = useRef(scope);
+  useEffect(() => {
+    if (scoped.current === scope) return;
+    scoped.current = scope;
+    loading.current = undefined;
+    setLoaded(undefined);
+    setFormErrors([]);
+    setInfo(undefined);
+    const fresh = initialValues(views, operation, initial, transforms, widgetMeta);
+    baseline.current = fresh;
+    methods.reset(fresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope]);
+
   const unsaved = warnOnLeave === true && methods.formState.isDirty && !methods.formState.isSubmitSuccessful;
   useEffect(() => {
     if (!unsaved) return;
@@ -162,7 +181,7 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
 
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [active, setActive] = useState(0);
-  const sections = form.sections;
+  const sections = shownSections;
   const paged = form.layout.type !== "grid" && sections.length > 1;
 
   const focusFirstError = (names: string[]) => {

@@ -41,6 +41,20 @@ export type AccessDef = {
   fields?: Record<string, FieldAccess>;
   /** Per row action id (`edit`, `delete`, `approve`) or table feature name (`export`). */
   actions?: Record<string, ActionAccess>;
+  /**
+   * Per section of the entity's forms, by section id: needed to see that section. Without it the
+   * section is not drawn, and its fields are neither checked nor sent. A key written as
+   * `<operationId>:<sectionId>` applies to the form of that endpoint only.
+   */
+  sections?: Record<string, Requirement>;
+  /** Per named part an app puts into a table (the row details panel a `row-expand` feature names in `options.slot`): needed to get it. */
+  slots?: Record<string, Requirement>;
+  /**
+   * For strict mode (`access: { strict: true }` in ftg.config.ts), where every form, table and
+   * action must say who may use it: the ones meant for everyone who can see the entity. Endpoint
+   * ids and action names, or `true` for all of them.
+   */
+  public?: true | string[];
   /** Where each record keeps its own decisions. Default: `capabilities`. */
   capabilitiesPath?: string;
 };
@@ -60,13 +74,20 @@ export type PermissionAdapter = {
   useStatus: () => PermissionStatus;
   /** A function that says whether the user has one capability. Keep its identity stable while the answer set is. */
   useCheck: () => (key: string) => boolean;
+  /**
+   * Who the answers are for, as one piece of text: a user ID, with the company or tenant when the
+   * app has those. When it changes, forms and tables let go of everything loaded and typed under
+   * the old one, so one user never sees what was fetched for another. Optional: without it
+   * nothing is ever cleared.
+   */
+  useScope?: () => string;
 };
 
 /** An adapter with a fixed set of capabilities. For tests, previews and simple apps. */
-export function createStaticPermissions(granted: Iterable<string> | "all", status: PermissionStatus = "ready"): PermissionAdapter {
+export function createStaticPermissions(granted: Iterable<string> | "all", status: PermissionStatus = "ready", scope = ""): PermissionAdapter {
   const keys = granted === "all" ? undefined : new Set(granted);
   const check = (key: string) => (keys ? keys.has(key) : true);
-  return { useStatus: () => status, useCheck: () => check };
+  return { useStatus: () => status, useCheck: () => check, useScope: () => scope };
 }
 
 type Check = (key: string) => boolean;
@@ -92,6 +113,8 @@ export function accessKeys(access: AccessDef): string[] {
     ...Object.values(access.operations ?? {}).flatMap(requirementKeys),
     ...Object.values(access.fields ?? {}).flatMap((field) => [...requirementKeys(field.view), ...requirementKeys(field.edit), ...requirementKeys(field.create)]),
     ...Object.values(access.actions ?? {}).flatMap((action) => requirementKeys(action.use)),
+    ...Object.values(access.sections ?? {}).flatMap(requirementKeys),
+    ...Object.values(access.slots ?? {}).flatMap(requirementKeys),
   ];
   return [...new Set(keys)];
 }
@@ -142,6 +165,24 @@ export function rowActionAllowed(access: AccessDef | undefined, id: string, row:
   const recordAction = access?.actions?.[id]?.recordAction;
   if (!recordAction) return true;
   return recordCapabilities(access, row)?.[recordAction] === true;
+}
+
+/** Whether a section of the form of one endpoint is drawn. A rule for that form alone and a rule for the section anywhere both have to be met. */
+export function sectionAllowed(access: AccessDef | undefined, operationId: string, sectionId: string, can: Check): boolean {
+  return allows(access?.sections?.[sectionId], can) && allows(access?.sections?.[`${operationId}:${sectionId}`], can);
+}
+
+/** Whether a named part of a table (a row details panel) is given to this user. */
+export function slotAllowed(access: AccessDef | undefined, slot: string, can: Check): boolean {
+  return allows(access?.slots?.[slot], can);
+}
+
+/** Whether an entity's rules say who may use a form, a table or an action: by a requirement, or by calling it public. */
+export function declaresAccess(access: AccessDef | undefined, kind: "operation" | "action", name: string): boolean {
+  if (!access) return false;
+  if (access.public === true || (Array.isArray(access.public) && access.public.includes(name))) return true;
+  // What the whole entity needs covers its forms and tables; an action has to be named itself.
+  return kind === "operation" ? Boolean(access.view || access.operations?.[name]) : Boolean(access.actions?.[name]);
 }
 
 /** Whether the entity's form or table for an operation is drawn at all. */

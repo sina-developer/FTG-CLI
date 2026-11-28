@@ -3,7 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import { cellMetaByName } from "../../cells/metas";
 import type { QueryDef, TableDef } from "../../core/table-types";
-import { accessKeys, type AccessDef } from "../../core/access";
+import { accessKeys, declaresAccess, type AccessDef } from "../../core/access";
 import { builtinTransforms } from "../../core/transforms";
 import { tableFeatureMetaByName } from "../../table-features/metas";
 import type { Condition, FieldDef, FieldView, FormDef, ModelDef, OperationDef } from "../../core/types";
@@ -732,12 +732,40 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
           errors.push({ ...where, code: "ACCESS_OPERATION_UNKNOWN", operation: id, message: `The rule for endpoint "${id}" matches nothing: "${access.entity}" has no form or table of it.`, fix: `Use one of: ${info.operations.map((operation) => operation.id).join(", ") || "(none generated yet)"}.` });
         }
       }
+      // A rule for a section no form has protects nothing.
+      for (const id of Object.keys(access.sections ?? {})) {
+        const known = info.sections.some((section) => section.id === id || `${section.operation}:${section.id}` === id);
+        if (!known) errors.push({ ...where, code: "ACCESS_SECTION_UNKNOWN", section: id, message: `The rule for section "${id}" matches nothing: no form of "${access.entity}" has such a section, so what it was protecting is open.`, fix: `Use one of: ${[...new Set(info.sections.map((section) => section.id))].join(", ") || "(no forms generated yet)"}.` });
+      }
+      for (const id of Object.keys(access.slots ?? {})) {
+        if (!info.slots.includes(id)) warnings.push({ ...where, code: "ACCESS_SLOT_UNUSED", message: `No table of "${access.entity}" has a part named "${id}", so this rule limits nothing.`, fix: info.slots.length > 0 ? `Known names: ${info.slots.join(", ")}.` : "Remove the rule, or name the slot in a table's row-expand feature." });
+      }
       for (const id of Object.keys(access.actions ?? {})) {
         if (!info.actions.some((action) => action.id === id)) {
           warnings.push({ ...where, code: "ACCESS_ACTION_UNUSED", action: id, message: `No table of "${access.entity}" has a row action or tool named "${id}", so this rule limits nothing.`, fix: info.actions.length > 0 ? `Known names: ${info.actions.map((action) => action.id).join(", ")}.` : "Remove the rule, or add the action to a table." });
         }
       }
       warnings.push(...requiredFieldWarnings(info, access, rel(file)), ...fullUpdateWarnings(info, access, rel(file)));
+    }
+  }
+
+  // Strict mode: every form, table and action says who may use it, or says that everyone may.
+  if (config.access?.strict === true) {
+    for (const info of await discoverEntities(loaded)) {
+      const file = existsSync(info.file) ? rel(info.file) : undefined;
+      const missing = [
+        ...info.operations.filter((operation) => !declaresAccess(info.access, "operation", operation.id)).map((operation) => ({ kind: operation.kind === "list" ? "table" : operation.kind === "delete" ? "endpoint" : "form", name: operation.id, flag: `--operation ${operation.id} --require "${info.entity}.${operation.kind === "list" ? "view" : operation.kind}"` })),
+        ...info.actions.filter((action) => !declaresAccess(info.access, "action", action.id)).map((action) => ({ kind: action.what, name: action.id, flag: `--action ${action.id} --require "${info.entity}.${action.id}"` })),
+      ];
+      for (const entry of missing) {
+        errors.push({
+          code: "ACCESS_UNDECLARED",
+          ...(file ? { file } : {}),
+          entity: info.entity,
+          message: `Strict mode: the ${entry.kind} "${entry.name}" of "${info.entity}" does not say who may use it.`,
+          fix: `Limit it: ` + "`" + `ftg access set ${info.entity} ${entry.flag}` + "`" + `. Or declare it open to everyone who can see the entity: ` + "`" + `ftg access set ${info.entity} --public ${entry.name}` + "`" + `.`,
+        });
+      }
     }
   }
 

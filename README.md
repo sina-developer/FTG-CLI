@@ -6,7 +6,7 @@ One package with these parts:
 
 | Import | What it is |
 | --- | --- |
-| `ftg` (bin) | The CLI: `init`, `create`, `generate form`, `generate table`, `validate`, `preview`, `access` |
+| `ftg` (bin) | The CLI: `init`, `create`, `generate form`, `generate table`, `validate`, `preview`, `access`, `doctor`, `api diff`, `skill` |
 | `ftg` | Core, safe in Server Components: `defineModel`, `defineForm`, transforms, validation, the UI contract type |
 | `ftg/form` | The form engine (client): `<FtgProvider>`, `<FtgForm>`, and the permission store (`createPermissionStore`) |
 | `ftg/table` | The table engine (client): `<FtgTable>`. Needs `@tanstack/react-table`, `@tanstack/react-query` and `nuqs` |
@@ -46,6 +46,8 @@ ftg validate    # the gate for anything a person, a generator or an AI wrote
 ftg preview     # open a generated form in the browser with your components and theme
 ftg preview --inputs   # every input type on one page, live, with your components
 ftg skill       # teach your AI assistant how to work with ftg in this project
+ftg doctor      # is everything installed, wired and up to date? Each problem with its fix
+ftg api diff    # what changed in the API since the forms and tables were generated
 ```
 
 `ftg create` only asks questions. It then runs the same code as the flag-based command and prints it, so CI, scripts and agents can repeat the run without a terminal:
@@ -438,7 +440,7 @@ export const permissions = createPermissionStore();
 
 // After sign-in (and again whenever the user, tenant or role changes):
 const keys: string[] = await fetch("/api/me/permissions").then((response) => response.json());
-permissions.set(keys);          // every form and table on screen follows
+permissions.set(keys, user.id); // every form and table on screen follows. The second argument says who the keys are for
 // permissions.reset()          on sign-out
 // permissions.setStatus("error") when the list could not be loaded
 
@@ -453,6 +455,42 @@ const permissions: PermissionAdapter = {
   useCheck: () => useSession().can,      // (key: string) => boolean
 };
 ```
+
+### Another user, another company
+
+Say who the keys are for, as the second argument of `permissions.set` (a user ID, with the company or tenant when the app has those), or with `permissions.setScope(…)` when that is known before the keys are. When it changes:
+
+- every table asks its list again, and what was fetched for the previous user is cancelled and thrown out of the query cache, not kept for later;
+- what was selected, opened or being edited in a table is gone, and a form starts over: its record is read again and what was typed is dropped.
+
+So nobody sees rows that were loaded for someone else, also not for a moment. An app that never says who is looking behaves as before. With an adapter of your own, add `useScope` to it.
+
+### Sections of a form, parts of a table
+
+```bash
+ftg access set user --section pay --view user.pay.view          # a section of every form of the entity
+ftg access set user --section updateUser:pay --view user.pay.edit   # of one form only
+ftg access set user --slot history --view user.history.view     # the row details a table calls "history"
+```
+
+A section the user may not see is not drawn, in a grid, tabs or a wizard, and its fields are neither checked nor sent. A slot is a part the app supplies to a table under a name (`row-expand` with `options.slot`).
+
+### Strict mode, and the inventory
+
+```bash
+ftg access inventory            # every place a permission can apply, with what it needs today
+```
+
+The inventory lists each entity's forms, tables, sections, fields, row actions, table tools and slots as `limited` (its own rule), `inherited` (no rule, but the entity has one), `public` or `open`, and names the forms, tables and actions nobody has said anything about. It is the list a team goes through when it decides who may do what; `--json` gives it to a script.
+
+With `access: { strict: true }` in `ftg.config.ts`, that last group fails `ftg validate` (`ACCESS_UNDECLARED`): every form, table and action must have a rule, be covered by the entity's own, or be declared open on purpose:
+
+```bash
+ftg access set user --public listUsers,export      # open to everyone who can see the entity
+ftg access set user --public "*"                    # everything of this entity
+```
+
+Without strict mode nothing changes: what has no rule is open.
 
 ### What the user sees
 
@@ -475,6 +513,42 @@ Rules can only narrow, and when in doubt the answer is no: rules without an adap
 **Limited fields and saving.** A field the user may not change is never sent. With a `PATCH` endpoint that is all there is to it: absent means unchanged. With a `PUT` endpoint the record goes out without that field, so the stored value survives only if the API keeps it. `ftg validate` warns about such an endpoint (`ACCESS_FULL_UPDATE`) until you either use the PATCH endpoint or confirm the API's behaviour in the api file with `ignoresUnauthorizedFields: true`. On a create form, `ftg validate` also warns when a limited field is required.
 
 `ftg validate` also fails on a rule that matches no field or endpoint (after an API rename the field it protected would be open), a malformed requirement, an access file the app does not load (`ftg access sync` repairs the index), and, when `registry.permissionKeys` in `ftg.config.ts` lists your backend's keys, any key outside that list.
+
+## Checking a project
+
+```bash
+ftg doctor
+```
+
+Looks the project over the way you would after "it does not work", and writes nothing. Each line is fine, something to look at, or something to fix, with the fix:
+
+- the config loads; `ftg` and the packages the engines need are installed;
+- `ftg.ui.ts` is there, has the table parts if there are tables, and shadcn/ui has every component (Radix or Base UI);
+- the global stylesheet lets Tailwind see the engines' classes;
+- the spec each entity was generated from is still there and has not changed since;
+- the generated choices (`options.gen.ts`) and access rules (`access.gen.ts`) are imported by the app;
+- tests can run, the live preview can run, the AI skill matches this version;
+- and what `ftg validate` says.
+
+Exit code 1 when something does not work; `--json` for CI.
+
+```bash
+ftg api diff [entity] [--from <spec>] [--exit-code]
+```
+
+Compares the spec as it is now with the contracts on disk (`*.api.gen.ts`, `*.model.gen.ts`), endpoint by endpoint, and writes nothing. It says what generating again would change, and marks what is broken until then: a field the form sends that is gone, a field that became required, a limit that got tighter, a choice that was removed, a filter or sort the table still uses, an endpoint that moved or left the spec. New optional fields, new choices and new filters are listed without the mark. `--from` compares with another file (the next version of the API, before it is merged); `--exit-code` makes any difference a failed check.
+
+## Entities in a shared package (monorepos)
+
+A monorepo that keeps its domain in a package of its own can have ftg write entities there and features in the app:
+
+```ts
+// apps/web/ftg.config.ts
+paths: { feature: "src/features/{feature}", entity: "../../packages/domain/src/entities/{entity}" },
+imports: { "../../packages/domain/src": "@acme/domain" },
+```
+
+`imports` says how a folder outside the app is imported. Forms and tables then import their model as `@acme/domain/entities/user/model/user.model`, generated choices and access rules land in the package too, and files inside the package keep importing each other the short way. The package must let those paths be imported (its `exports`, or the workspace's tsconfig paths). `ftg validate`, `ftg doctor` and `ftg api diff` follow the same mapping.
 
 ## AI assistants
 
@@ -761,4 +835,4 @@ npm run build     # tsup → dist/
 
 ## Not built yet
 
-Searching inside a filter of a table or a list of several records (those load one page of choices). Grouping and a pivot worked out by the server: both need every row in the browser today, so they are offered only for endpoints that return the whole list (totals can come from the API). More than two columns per side of a pivot from the toolbar (the address takes any number). Also: a shared-package target in monorepos, `ftg api diff` and `ftg doctor`. For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md).
+Searching inside a filter of a table or a list of several records (those load one page of choices). Grouping and a pivot worked out by the server: both need every row in the browser today, so they are offered only for endpoints that return the whole list (totals can come from the API). More than two columns per side of a pivot from the toolbar (the address takes any number). For permissions, from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md): the separate Guard packages, policy revisions, persona fixtures and bulk eligibility; ftg has the adapter, the rules and the checks, not a permission service.

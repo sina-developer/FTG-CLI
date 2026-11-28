@@ -3,7 +3,7 @@ export type { FtgProviderProps, ApiClient, ApiRequest, ApiResponse, DataSource, 
 export { FtgForm } from "./FtgForm";
 export type { FtgFormProps } from "./FtgForm";
 export { FtgField } from "./FtgField";
-export { useGuard } from "./guard";
+export { useGuard, useScope } from "./guard";
 export type { Guard } from "./guard";
 export { createStaticPermissions, defineAccess } from "../core/access";
 export { createPermissionStore } from "./permission-store";

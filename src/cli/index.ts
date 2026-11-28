@@ -3,9 +3,11 @@ import { styleText } from "node:util";
 import * as p from "@clack/prompts";
 import { defineCommand, runMain } from "citty";
 import { FTG_VERSION } from "../core/version";
-import { runAccessList, runAccessRemove, runAccessSet, runAccessSync, type AccessChange } from "./actions/access";
+import { runAccessInventory, runAccessList, runAccessRemove, runAccessSet, runAccessSync, type AccessChange } from "./actions/access";
 import { runGenerate } from "./actions/generate";
 import { runInit, WHY_SHADCN } from "./actions/init";
+import { runApiDiff } from "./actions/api-diff";
+import { runDoctor } from "./actions/doctor";
 import { listPreviewable, openGallery, openPreview } from "./actions/preview";
 import { runSkill } from "./actions/skill";
 import { runValidate } from "./actions/validate";
@@ -447,9 +449,12 @@ const accessSet = defineCommand({
     action: { type: "string", description: "Row action id(s) or table tool name(s) such as delete or export. Use with --require. {action} in the key becomes the name" },
     require: { type: "string", description: "Permission needed for --operation / --action. Join keys with + (all) or | (any)" },
     "record-action": { type: "string", description: "The row must allow the action too: capabilities.<name> must be true on the row" },
+    section: { type: "string", description: "Form section id(s), comma-separated, or <operationId>:<sectionId> for one form. Use with --view: needed to see the section" },
+    slot: { type: "string", description: "Named part(s) of a table, such as the row details a row-expand feature names. Use with --view" },
+    public: { type: "string", description: "For strict mode: operationId(s) and action name(s) open to everyone who can see the entity, or * for all of them" },
   },
   run: async ({ args }) => {
-    const named = Boolean(args.view || args.field || args.edit || args.create || args["record-scoped"] || args.operation || args.action || args.require || args["record-action"]);
+    const named = Boolean(args.view || args.field || args.edit || args.create || args["record-scoped"] || args.operation || args.action || args.require || args["record-action"] || args.section || args.slot || args.public);
     if (!named && isInteractive(args.json)) {
       try {
         process.exit(await runAccessWizard({ cwd: cwdOf(args), entity: args.entity, dryRun: args["dry-run"] }));
@@ -468,8 +473,16 @@ const accessSet = defineCommand({
         if (!args.entity) throw new CliError({ code: "MISSING_ARGUMENT", message: "Which entity to limit was not said.", fix: "Pass it as the first argument: ftg access set <entity>. `ftg access list` shows the names. Or run the command in a terminal to be asked." });
         const changes: AccessChange[] = [];
         const fields = list(args.field);
+        const sections = list(args.section);
+        const slots = list(args.slot);
+        if ((sections.length > 0 || slots.length > 0) && !args.view) throw missingFlag("view", "the permission key needed to see what --section / --slot name.");
+        if (sections.length > 0) changes.push({ target: "sections", ids: sections, view: args.view as string });
+        if (slots.length > 0) changes.push({ target: "slots", ids: slots, view: args.view as string });
+        if (list(args.public).length > 0) changes.push({ target: "public", names: list(args.public) });
         if (fields.length > 0) changes.push({ target: "fields", names: fields, view: args.view, edit: args.edit, create: args.create, recordScoped: args["record-scoped"] ? true : undefined });
-        else {
+        else if (sections.length > 0 || slots.length > 0) {
+          // --view was for the sections or slots named, not for the whole entity.
+        } else {
           for (const flag of ["edit", "create", "record-scoped"] as const) {
             if (args[flag]) throw missingFlag("field", `--${flag} is about fields, so it needs to know which ones.`);
           }
@@ -499,6 +512,9 @@ const accessRemove = defineCommand({
     field: { type: "string", description: "Field name(s) to open again, comma-separated" },
     operation: { type: "string", description: "operationId(s) to open again" },
     action: { type: "string", description: "Row action(s) or table tool(s) to open again" },
+    section: { type: "string", description: "Form section id(s) to open again" },
+    slot: { type: "string", description: "Named part(s) of a table to open again" },
+    public: { type: "string", description: "Name(s) no longer declared public, or * for all" },
     all: { type: "boolean", description: "Lift every limit of the entity" },
   },
   run: ({ args }) =>
@@ -509,7 +525,7 @@ const accessRemove = defineCommand({
         return runAccessRemove({
           cwd: cwdOf(args),
           entity: args.entity,
-          remove: { view: args.view, fields: list(args.field), operations: list(args.operation), actions: list(args.action), all: args.all },
+          remove: { view: args.view, fields: list(args.field), operations: list(args.operation), actions: list(args.action), sections: list(args.section), slots: list(args.slot), public: list(args.public), all: args.all },
           dryRun: args["dry-run"],
         });
       },
@@ -554,14 +570,93 @@ const accessSync = defineCommand({
     ),
 });
 
+const accessInventory = defineCommand({
+  meta: { name: "inventory", description: "List every place a permission can apply (forms, tables, sections, fields, actions) with what it needs today, and what nothing has been said about" },
+  args: { ...common, entity: { type: "positional", required: false, description: "Only this entity" } },
+  run: ({ args }) =>
+    runCommand(
+      args.json,
+      () => runAccessInventory({ cwd: cwdOf(args), entity: args.entity }),
+      (result) => {
+        const surfaces = result.surfaces as { entity: string; kind: string; name: string; requirement: string | null; status: string }[];
+        if (surfaces.length === 0) console.log("No generated entities yet. Run `ftg create` first.");
+        let entity = "";
+        for (const surface of surfaces) {
+          if (surface.entity !== entity) console.log(`\n${styleText("bold", (entity = surface.entity))}`);
+          const state = surface.status === "limited" ? (surface.requirement as string) : surface.status === "open" ? styleText("yellow", "open to everyone") : surface.status === "public" ? "public" : styleText("dim", "as the entity");
+          console.log(`  ${surface.kind.padEnd(8)} ${surface.name.padEnd(32)} ${state}`);
+        }
+        const summary = result.summary as Record<string, number>;
+        console.log(`\n${summary.total} places: ${summary.limited} limited, ${summary.inherited} as their entity, ${summary.public} public, ${summary.open} open to everyone.`);
+        const undeclared = result.undeclared as { entity: string; name: string }[];
+        if (undeclared.length > 0) console.log(`${result.strict ? styleText("red", "Strict mode is on:") : "In strict mode"} ${undeclared.length} form(s), table(s) or action(s) would need a rule or to be declared public: ${undeclared.map((entry) => `${entry.entity}.${entry.name}`).join(", ")}.`);
+        console.log("");
+      },
+    ),
+});
+
 const access = defineCommand({
   meta: { name: "access", description: "Permissions: limit who sees and changes an entity's fields, table cells, endpoints and actions" },
-  subCommands: { set: accessSet, remove: accessRemove, list: accessList, sync: accessSync },
+  subCommands: { set: accessSet, remove: accessRemove, list: accessList, inventory: accessInventory, sync: accessSync },
+});
+
+const doctor = defineCommand({
+  meta: { name: "doctor", description: "Check that everything ftg needs is installed and wired, and that what was generated is up to date. Exit code 1 when something does not work" },
+  args: common,
+  run: ({ args }) =>
+    runCommand(
+      args.json,
+      () => runDoctor({ cwd: cwdOf(args) }),
+      (result) => {
+        const marks = { ok: styleText("green", "✔"), warn: styleText("yellow", "!"), fail: styleText("red", "✖") };
+        for (const check of result.checks as { status: "ok" | "warn" | "fail"; message: string; fix?: string }[]) {
+          console.log(`${marks[check.status]} ${check.message}`);
+          if (check.fix && check.status !== "ok") console.log(`  Fix: ${check.fix}`);
+        }
+        const summary = result.summary as { ok: number; warn: number; fail: number };
+        console.log(`\n${summary.fail > 0 ? styleText("red", `${summary.fail} to fix`) : styleText("green", "Nothing to fix")}, ${summary.warn} to look at, ${summary.ok} fine.`);
+      },
+    ),
+});
+
+const apiDiff = defineCommand({
+  meta: { name: "diff", description: "What changed in the API since the forms and tables were generated: the spec now against the contracts on disk. Nothing is written" },
+  args: {
+    ...common,
+    entity: { type: "positional", required: false, description: "Only this entity (its folder name)" },
+    from: { type: "string", description: "Compare with this spec (path or URL) in place of the one each entity was generated from" },
+    "exit-code": { type: "boolean", description: "Exit with code 1 when anything changed, for a CI check" },
+  },
+  run: ({ args }) =>
+    runCommand(
+      args.json,
+      () => runApiDiff({ cwd: cwdOf(args), entity: args.entity, from: args.from, exitCode: args["exit-code"] }),
+      (result) => {
+        const changes = result.changes as { entity: string; operation?: string; where: string; message: string; breaking: boolean }[];
+        if (changes.length === 0) {
+          console.log(styleText("green", "✔ The spec and what was generated from it agree."));
+          return;
+        }
+        let heading = "";
+        for (const change of changes) {
+          const next = `${change.entity}${change.operation ? ` · ${change.operation} (${change.where})` : " · its fields"}`;
+          if (next !== heading) console.log(`\n${styleText("bold", (heading = next))}`);
+          console.log(`  ${change.breaking ? styleText("red", "✖") : styleText("dim", "·")} ${change.message}`);
+        }
+        const summary = result.summary as { total: number; breaking: number };
+        console.log(`\n${summary.total} change(s), ${summary.breaking} of them break what is generated today (✖). Generate again to follow the spec: ftg generate form|table --from <spec> --operation <ids>.`);
+      },
+    ),
+});
+
+const api = defineCommand({
+  meta: { name: "api", description: "The API a project was generated from: what changed in it since" },
+  subCommands: { diff: apiDiff },
 });
 
 const main = defineCommand({
   meta: { name: "ftg", version: FTG_VERSION, description: "Schema-driven forms from your OpenAPI spec" },
-  subCommands: { init, create, generate, validate, preview, access, skill },
+  subCommands: { init, create, generate, validate, preview, access, skill, doctor, api },
 });
 
 void runMain(main);

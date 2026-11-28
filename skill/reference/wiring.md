@@ -145,6 +145,10 @@ Return `undefined` for a key the library does not have, so the engine can fall b
 
 Tailwind v4. The second line lets Tailwind see the classes the engines use. Without it forms and tables render unstyled.
 
+## A monorepo with a shared package
+
+When `paths.entity` in `ftg.config.ts` points outside the app (`../../packages/domain/src/entities/{entity}`), `imports` maps that folder to the name it is imported by (`{ "../../packages/domain/src": "@acme/domain" }`). Generated files then import entities as `@acme/domain/entities/…`. Do not rewrite those imports to relative paths, and do not move entities back into the app.
+
 ## The input gallery
 
 ```tsx

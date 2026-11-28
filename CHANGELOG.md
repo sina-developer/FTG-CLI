@@ -10,6 +10,7 @@ shadcn/ui on Base UI, and the table components installed when asked.
 - For Base UI, `ftg.ui.ts` wraps the components whose API differs with adapters from the new entry `ftg/base-ui`: `Select` and `SelectItem` (`null` ↔ `""`, item labels for the trigger), `RadioGroup` (string values), `Checkbox` (`indeterminate`), `DropdownMenuTrigger` (`asChild` → `render`), `DropdownMenuItem` and `DropdownMenuCheckboxItem` (`onSelect` → `onClick`), `DropdownMenuLabel` (wrapped in a `DropdownMenuGroup`). Everything else is listed as it is, and the project's own components still draw everything.
 - When Base UI cannot be adapted, `ftg init`, `ftg generate table` and `ftg create` stop before writing, with `BASE_UI_OUTDATED` (pre-1.0 `@base-ui-components/react`) or `BASE_UI_COMPONENT_INCOMPLETE` (a component file lacks an export an adapter needs), and the shadcn command that fixes it.
 - `ftg generate table --install-shadcn` adds the components tables draw with (`table checkbox dropdown-menu badge skeleton dialog`) instead of failing with `UI_COMPONENTS_MISSING`. `ftg init --tables` installs them up front.
+- Running `ftg init` again in a project that already has tables keeps the table parts in a rewritten `ftg.ui.ts` (and installs their components if missing), without `--tables`.
 - `ftg generate table` adds the table parts to a Base UI `ftg.ui.ts` with their adapters; for a hand-edited file it lists the adapter lines to add.
 - Nothing changes for Radix projects: the UI contract and the Radix `ftg.ui.ts` are the same as before.
 

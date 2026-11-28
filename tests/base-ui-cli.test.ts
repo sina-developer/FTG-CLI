@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runGenerate } from "../src/cli/actions/generate";
@@ -199,6 +199,18 @@ describe("installing what tables draw with", () => {
     expect(ran).toEqual([["add", "table", "checkbox", "dropdown-menu", "badge", "skeleton", "dialog", "--yes"]]);
     expect(existsSync(path.join(dir, "src/features/list-users/model/list-users.table.ts"))).toBe(true);
     expect(read(dir, UI)).toContain("baseUi.DropdownMenuTrigger(DropdownMenuTrigger)");
+  });
+
+  it("a later ftg init keeps the table parts in a project that has tables, without --tables", async () => {
+    for (const dir of [makeProject({ tables: true }), baseProject({ tables: true })]) {
+      await runInit({ cwd: dir });
+      await runGenerate({ cwd: dir, from: spec, operations: [], tables: ["listUsers"], tests: false });
+      const base = inspectShadcn(dir).base;
+      // ftg.ui.ts is written once; removing it is how it gets rewritten.
+      rmSync(path.join(dir, UI));
+      await runInit({ cwd: dir });
+      expect(read(dir, UI)).toBe(uiFile("@/components/ui", { tables: true }, base));
+    }
   });
 
   it("does not run shadcn on a dry run", async () => {

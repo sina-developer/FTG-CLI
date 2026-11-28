@@ -4,6 +4,7 @@ import type { FtgConfig } from "../../core/types";
 import { PACKAGE_NAME } from "../../core/version";
 import { configExists, configFile, CONFIG_FILE, findProjectRoot, loadConfig } from "../project/config";
 import { detectWorkspace, hasDependency, readPackageJson } from "../project/detect";
+import { findFiles } from "../project/layout";
 import { assertBaseUiAdaptable, inspectShadcn, runShadcn, shadcnCommand, uiFile } from "../project/shadcn";
 import { CliError, missingFlag, type CommandResult } from "../util/output";
 import { relativePosix } from "../util/paths";
@@ -89,8 +90,12 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
   // Re-running is safe: an existing config decides the root, nothing is asked again.
   let config: FtgConfig;
   const hadConfig = configExists(projectRoot);
+  // A project that already has tables keeps their components, even when --tables is not passed again.
+  let hasTables = false;
   if (hadConfig) {
-    config = (await loadConfig(projectRoot)).config;
+    const loaded = await loadConfig(projectRoot);
+    config = loaded.config;
+    hasTables = loaded.layout.scanRoots.some((scanRoot) => findFiles(scanRoot, [".table.ts"]).length > 0);
   } else {
     const src = existsSync(path.join(projectRoot, "src")) ? "src/" : "";
     const suggested = `${src}ftg`;
@@ -124,7 +129,7 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
 
   // shadcn/ui is required: it is what the forms are drawn with.
   const ran: string[] = [];
-  const scope = { tables: options.tables === true };
+  const scope = { tables: options.tables === true || hasTables };
   let shadcn = inspectShadcn(projectRoot, scope);
   const ensure = async (what: "init" | "add", args: string[], components: string[]) => {
     const command = shadcnCommand(args);

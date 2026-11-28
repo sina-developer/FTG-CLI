@@ -12,5 +12,6 @@ export type { AccessDef, PermissionAdapter, PermissionStatus, Requirement } from
 export { FtgSubmitError, buildPayload, mapServerErrors, defaultValidationErrors } from "./submit";
 export { evaluate, fieldState } from "./rules";
 export { engineMessages } from "./messages";
+export { optionsLoader } from "./options";
 export { builtinWidgets } from "../widgets/components";
 export type { WidgetProps, WidgetComponent, Option, Translate } from "../widgets/types";

@@ -43,8 +43,8 @@ export const listUsersTable = defineTable({
 });
 ```
 
-- **Cells:** `text`, `number`, `money`, `date`, `datetime`, `badge` (enums), `boolean`, `email`, `link`. `path` shows a nested value (`country.name`). `hidden: true` starts the column switched off.
-- **Filters** must be query parameters of the endpoint (`query.filters`). A filter the API does not have cannot be added here.
+- **Cells:** `text`, `number`, `money`, `date`, `datetime`, `badge` (enums), `boolean`, `email`, `link`, `list` (a list of references or values: `tags`; `options.label` is the key to show). `path` shows a nested value (`country.name`). `hidden: true` starts the column switched off.
+- **Filters** must be query parameters of the endpoint (`query.filters`). A filter the API does not have cannot be added here. A filter by another record (`categoryId`) is a `select` with `dataSource: "category.options"`: the same data source the form field uses ([wiring.md](wiring.md)).
 - **The Edit action** navigates to `to`; change it to the app's real route. It needs `navigate` on the provider.
 - **Remove a line from `features` to switch a feature off.** To switch one on, add it here or generate again with `--features`.
 
@@ -57,6 +57,7 @@ export const listUsersTable = defineTable({
 | `column-search` | A search box with a column picker | A text filter per column, or the whole list |
 | `view` | Show/hide columns, compact rows, reset layout | — |
 | `refresh` | A reload button | — |
+| `create` | A "New" button that goes to `options.to` (`/posts/new`) | A `POST` on the list's path, and `navigate` on the provider |
 | `export` | CSV of what is loaded | — |
 | `column-resize`, `column-reorder`, `column-pin` | Column tools, remembered per user | — |
 | `row-selection` | Checkboxes | — |

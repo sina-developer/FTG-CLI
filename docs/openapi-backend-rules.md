@@ -137,7 +137,9 @@ User:
 
 When the choices of one field depend on another (the cities of a country), say so with `x-depends-on` (section 11) and let the list endpoint filter by the parent (`GET /cities?countryId=…`).
 
-Every referenced resource used in a dropdown has a list endpoint (`GET /countries`), so the form can load the options.
+Every referenced resource used in a dropdown has a list endpoint (`GET /countries`), so the form can load the options. Name it after the reference and it is found by itself: for `countryId` the generator looks for a `GET` on a collection called `countries` (the plural of the name; no path parameters), whose rows have an `id` and a `name` (or `title`, `label`, `code`), and writes the code that loads the choices. A reference with no such endpoint (`reviewerId` with no `GET /reviewers`) is left for the front end to load by hand.
+
+**Filters pair the same way.** A list's query parameter named `<name>Id` beside the reference `<name>` on its rows (`GET /posts?categoryId=…` with `category` on a post), or beside a list of references (`tagId` with `tags`), becomes a dropdown of names in the table, loaded from the same endpoint. Under any other name it is a text box for an ID.
 
 ## 9. File uploads
 

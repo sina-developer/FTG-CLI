@@ -18,6 +18,7 @@ New ones are added one at a time, each in a minor release, and projects that upg
 | `view` | Toolbar | Show and hide columns, compact rows, reset layout |
 | `refresh` | Toolbar | Loads the list again |
 | `export` | Toolbar | Downloads the rows on screen as CSV |
+| `create` | Toolbar | A "New" button that opens the page of the create form |
 | `bulk-actions` | Bar above the table | Actions for the selected rows |
 | `pagination` | Footer | Rows per page, the range, previous and next |
 | `row-count` | Footer | How many rows there are, or are loaded so far |
@@ -84,7 +85,7 @@ This creates the folder, registers both halves (`src/table-features/metas.ts`, `
 
 The same rules as widgets ([adding-a-widget.md](adding-a-widget.md)): add, never remove or rename; new keys on `TableRuntime`, `TableDef` and `TableFeatureMeta` are optional. `src/table-features/manifest.json` lists every released feature, and `tests/table-cli.test.ts` fails if one disappears. A table that names a feature the installed package does not have logs an error and draws without it.
 
-Cell types (`text`, `number`, `money`, `date`, `datetime`, `badge`, `boolean`, `email`, `link`) follow the same rules; they live in `src/cells/metas.ts` and `src/table/cells.tsx`.
+Cell types (`text`, `number`, `money`, `date`, `datetime`, `badge`, `boolean`, `email`, `link`, `list`) follow the same rules; they live in `src/cells/metas.ts` and `src/table/cells.tsx`.
 
 ## A project-only feature
 

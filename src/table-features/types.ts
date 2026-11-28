@@ -142,6 +142,11 @@ export type TableRuntime = {
   selectedRows: TableRow[];
   clearSelection: () => void;
   runAction: (action: RowAction, rows: TableRow[]) => void;
+  /**
+   * Goes to another page of the app through the provider's `navigate`. `to` is a URL template:
+   * `{name}` is filled from the table's `params`, then from `row` when one is given.
+   */
+  open?: (to: string, row?: TableRow) => void;
   /** The pivot view (the `pivot` feature). Undefined when the table does not have it or cannot offer it. */
   pivot?: {
     /** Whether the pivot is on screen instead of the rows. */

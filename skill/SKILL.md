@@ -75,14 +75,14 @@ import { access } from "@/ftg/access.gen";          // only when the project has
 
 <QueryClientProvider client={queryClient}>
   <NuqsAdapter>
-    <FtgProvider ui={ui} apis={{ core }} dataSources={dataSources} widgets={widgets} navigate={router.push}>
+    <FtgProvider ui={ui} apis={{ core }} options={options} dataSources={dataSources} widgets={widgets} navigate={router.push}>
       {children}
     </FtgProvider>
   </NuqsAdapter>
 </QueryClientProvider>
 ```
 
-`core` is the project's own API client: `{ request: async ({ method, path, body }) => ({ status, data }) }`. Base URL, auth and headers live there; reuse the project's existing HTTP layer and do not create a second one.
+`options` comes from `src/ftg/options.gen.ts`, which a generation writes when a field or filter needs choices the API can list (import it once it exists). `core` is the project's own API client: `{ request: async ({ method, path, body }) => ({ status, data }) }`. Base URL, auth and headers live there; reuse the project's existing HTTP layer and do not create a second one.
 
 Then render the generated component from its feature:
 
@@ -111,7 +111,9 @@ Provider props, the API client contract, data sources, row actions, translations
 - `ftg validate --json` → fix each entry of `errors` using its `fix`. Warnings do not fail the run but usually mean something is not wired (`DATA_SOURCE_UNREGISTERED`, `ACTION_UNREGISTERED`).
 - "no API client named …": the name in `apis={{ … }}` must match the schema's `operation.api` or `query.api`.
 - "tables need these components in ftg.ui.ts": run `ftg generate table` again; it adds them or prints the lines to add.
-- Classes missing in the browser: the global CSS needs `@import "ftg/styles.css";` after `@import "tailwindcss";`.
+- Classes missing in the browser: the global CSS needs `@import "ftg/styles.css";` after `@import "tailwindcss";`. `ftg init` adds it when it finds the stylesheet.
+- A dropdown with no choices: its data source is not loaded. `OPTIONS_NOT_WIRED` means the provider lacks `options={options}`; `DATA_SOURCES_TO_REGISTER` names the ones to write by hand ([reference/wiring.md](reference/wiring.md)).
+- Next.js says "uncached data was accessed outside of `<Suspense>`": the app has `cacheComponents` on. Read `params` in a Server Component under `<Suspense>` and pass the ID to the form ([reference/wiring.md](reference/wiring.md)).
 - The spec is the problem (no `operationId`, an inline or union request body, sort fields not listed, `$ref`s into other files): the rules a spec must follow are in `docs/openapi-backend-rules.md` of the ftg package (`node_modules/ftg/docs/`). The error names the section; pass it on to whoever owns the API instead of patching around it.
 - A field or column the user asked for is not there: it is not in the spec's schema for that operation. Do not add it to a `*.gen.ts`; tell the user, or override in the `.model.ts` / `.api.ts` beside it if the spec is known to be behind.
 

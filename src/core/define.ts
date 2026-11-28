@@ -1,5 +1,5 @@
 import type { QueryDef, QueryOverrides, TableDef } from "./table-types";
-import type { Conventions, FieldDef, FormDef, FtgConfig, ModelDef, ModelOverrides, OperationDef, OperationOverrides } from "./types";
+import type { Conventions, FieldDef, FormDef, FtgConfig, ModelDef, ModelOverrides, OperationDef, OperationOverrides, OptionsDef } from "./types";
 
 /** Identity helpers: they exist for type checking and so schemas read the same everywhere. */
 export function defineModel(model: ModelDef): ModelDef {
@@ -20,6 +20,10 @@ export function defineQuery(query: QueryDef): QueryDef {
 
 export function defineTable(table: TableDef): TableDef {
   return table;
+}
+
+export function defineOptions(options: OptionsDef): OptionsDef {
+  return options;
 }
 
 export function defineConfig(config: FtgConfig): FtgConfig {

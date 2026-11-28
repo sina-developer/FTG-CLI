@@ -30,6 +30,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 - Forms need only `FtgProvider`. Tables also need `QueryClientProvider` and, unless every table is rendered with `urlState={false}`, a nuqs adapter.
 - If the app already has a `QueryClientProvider` or a nuqs adapter, reuse it. Do not add a second one.
 - `ftg/form` and `ftg/table` are client modules. In Next.js App Router the file that renders them is a Client Component or is rendered inside one.
+- Next.js edit page: read `params` in the page (a Server Component) and pass `params={{ id }}` to the form. When `next.config` has `cacheComponents: true`, do the `await params` in a child component under `<Suspense>`, wrap tables in `<Suspense>` too (they read the URL), and never add `export const dynamic` to a route handler. The README section "Next.js" has the code.
 
 ## The API client
 
@@ -57,7 +58,8 @@ export const core: ApiClient = {
 | --- | --- | --- |
 | `ui` | The UI kit, from `src/ftg/ftg.ui.ts` | — |
 | `apis` | API clients by name | `operation.api`, `query.api` |
-| `dataSources` | Option loaders for selects | `dataSource: "country.options"` on a field |
+| `options` | Choices ftg loads by itself, from `src/ftg/options.gen.ts` | `dataSource: "country.options"` on a field or filter |
+| `dataSources` | Option loaders the project wrote; one of the same name replaces a generated one | `dataSource: "country.options"` on a field |
 | `widgets` | Project inputs | `widget: "my-widget"` |
 | `cells` | Project table cells | `cell: "my-cell"` |
 | `tableFeatures` | Project toolbar items and footers | `{ name: "my-feature" }` in `features` |
@@ -72,7 +74,16 @@ A project name never replaces a built-in one. Whatever a schema names must also 
 
 ## Data sources
 
-A field that points at another record (`countryId`) is generated as a select with `dataSource: "country.options"`. Register a loader under that name:
+A field or filter that points at another record (`countryId`, `tagIds`) is generated with `dataSource: "country.options"`: the name without `Id` or `Ids`, then `.options`.
+
+When the spec has a list of those records (`GET /countries`, rows with `id` and `name`), the generation writes the loader itself: `entities/country/api/country.options.gen.ts` and the list `src/ftg/options.gen.ts`. Pass the list once and do nothing else:
+
+```tsx
+import { options } from "@/ftg/options.gen";
+<FtgProvider ui={ui} apis={{ core }} options={options}>
+```
+
+The result of the generation says which were written (`dataSources.generated`) and which are left (`dataSources.toRegister`, with the lines to paste in the `DATA_SOURCES_TO_REGISTER` warning). For those, and to replace a generated one (a long list that needs searching, extra filtering), register a loader under that name:
 
 ```ts
 // src/ftg/registry/index.ts

@@ -78,7 +78,7 @@ describe("choosing table features", () => {
     expect(choices.filters).toMatchObject({ default: true });
     // Searching one column needs a text filter for it, which this API does not have.
     expect(choices["column-search"]?.unavailable).toBe("the endpoint has no text filter for a single column");
-    expect(defaultFeatures(ir)).toEqual(["filters", "view", "column-resize", "column-reorder", "column-pin", "row-selection", "bulk-actions", "pagination"]);
+    expect(defaultFeatures(ir)).toEqual(["filters", "view", "column-resize", "column-reorder", "column-pin", "row-selection", "bulk-actions", "pagination", "create"]);
 
     expect(() => buildTableView(ir, "list-users", ["search"])).toThrowError(/the endpoint has no search parameter/);
     expect(() => buildTableView(ir, "list-users", ["pagination", "virtual-scroll"])).toThrowError(/cannot be on together/);
@@ -143,7 +143,7 @@ describe("ftg generate table", () => {
       [SOURCE]: "create",
     });
     expect(result.validate).toMatchObject({ ok: true, errors: [] });
-    expect(result.tables).toEqual([expect.objectContaining({ entity: "user", feature: "list-users", operation: "listUsers", file: TABLE, features: ["filters", "view", "column-resize", "column-reorder", "column-pin", "row-selection", "bulk-actions", "pagination"] })]);
+    expect(result.tables).toEqual([expect.objectContaining({ entity: "user", feature: "list-users", operation: "listUsers", file: TABLE, features: ["filters", "view", "column-resize", "column-reorder", "column-pin", "row-selection", "bulk-actions", "pagination", "create"] })]);
 
     const api = read(dir, API_GEN);
     expect(api).toContain("export const listUsersApiGen = defineQuery({");

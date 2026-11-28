@@ -209,6 +209,33 @@ export type FormDef = {
   submit: { label: Message };
 };
 
+/**
+ * A list endpoint read as the choices of a dropdown: which request to make, where the rows are
+ * in its answer, and which keys of a row are the value and the label. Generated from the spec
+ * for every field and filter that points at another record, when the spec has a list of those
+ * records. Lives in the entity's `api/` folder; the provider turns it into a data source.
+ */
+export type OptionsDef = {
+  format: number;
+  /** The data source name forms and filters use: `category.options`. */
+  name: string;
+  /** Named API (backend) from ftg.config.ts. */
+  api: string;
+  /** The entity the choices are records of. */
+  entity: string;
+  /** operationId of the list endpoint in the spec. */
+  operation: string;
+  path: string;
+  /** Query parameters sent with the request, such as a page size. */
+  query?: Record<string, string | number>;
+  /** Dot path to the rows; "" when the response is the array itself. */
+  itemsPath: string;
+  /** Key of a row that is the value of a choice (its ID). */
+  value: string;
+  /** Key of a row that is shown. */
+  label: string;
+};
+
 /** How a backend reports validation errors. Plain data, one per named API. */
 export type ValidationErrorConvention = {
   status: number[];

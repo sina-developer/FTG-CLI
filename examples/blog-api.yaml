@@ -1,0 +1,254 @@
+openapi: 3.1.0
+info:
+  title: Blog API
+  version: 1.0.0
+  description: >
+    A small example of one record that points at others: a post has a category, an author and
+    tags. Each of those has a list endpoint of its own, so ftg can load their choices by itself:
+    the dropdowns of the post forms and the category filter of the posts table need no code.
+servers:
+  - url: /api
+paths:
+  /posts:
+    get:
+      operationId: listPosts
+      tags: [Post]
+      summary: Posts, a page at a time
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/PostStatus' } }
+        - { name: categoryId, in: query, schema: { type: string, format: uuid } }
+        - { name: tagId, in: query, schema: { type: string, format: uuid } }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [title, -title, publishedAt, -publishedAt] }
+      responses:
+        "200":
+          description: One page of posts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostPage' }
+    post:
+      operationId: createPost
+      tags: [Post]
+      summary: Create a post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostCreate' }
+      responses:
+        "201":
+          description: The created post
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Post' }
+        "422": { $ref: '#/components/responses/ValidationError' }
+  /posts/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getPost
+      tags: [Post]
+      responses:
+        "200":
+          description: One post
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Post' }
+    put:
+      operationId: updatePost
+      tags: [Post]
+      summary: Replace a post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostUpdate' }
+      responses:
+        "200":
+          description: The saved post
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Post' }
+        "422": { $ref: '#/components/responses/ValidationError' }
+    delete:
+      operationId: deletePost
+      tags: [Post]
+      responses:
+        "204": { description: Deleted }
+  /categories:
+    get:
+      operationId: listCategories
+      tags: [Category]
+      summary: Every category
+      responses:
+        "200":
+          description: All categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Category' }
+  /authors:
+    get:
+      operationId: listAuthors
+      tags: [Author]
+      summary: Authors, a page at a time
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200":
+          description: One page of authors
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorPage' }
+  /tags:
+    get:
+      operationId: listTags
+      tags: [Tag]
+      summary: Every tag
+      responses:
+        "200":
+          description: All tags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Tag' }
+components:
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
+  schemas:
+    PostStatus:
+      type: string
+      enum: [draft, published, archived]
+    Reference:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    Category:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
+    Author:
+      type: object
+      required: [id, name, email]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 80 }
+        email: { type: string, format: email }
+    AuthorPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Author' }
+        total: { type: integer }
+    Tag:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 40 }
+    Post:
+      type: object
+      required: [id, title, slug, status, category, author, tags, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        title: { type: string, maxLength: 160 }
+        slug: { type: string, maxLength: 160, pattern: '^[a-z0-9-]+$' }
+        excerpt: { type: string, maxLength: 500 }
+        coverImageUrl: { type: string, format: uri, maxLength: 500 }
+        status: { $ref: '#/components/schemas/PostStatus' }
+        publishedAt: { type: string, format: date-time, nullable: true }
+        category: { $ref: '#/components/schemas/Reference' }
+        author: { $ref: '#/components/schemas/Reference' }
+        reviewer: { $ref: '#/components/schemas/Reference' }
+        tags:
+          type: array
+          items: { $ref: '#/components/schemas/Reference' }
+        keywords:
+          type: array
+          items: { type: string, maxLength: 30 }
+        version: { type: integer, readOnly: true }
+    PostCreate:
+      type: object
+      required: [title, slug, status, categoryId, authorId]
+      properties:
+        title: { type: string, maxLength: 160 }
+        slug: { type: string, maxLength: 160, pattern: '^[a-z0-9-]+$' }
+        excerpt: { type: string, maxLength: 500 }
+        coverImageUrl: { type: string, format: uri, maxLength: 500 }
+        status: { $ref: '#/components/schemas/PostStatus' }
+        publishedAt: { type: string, format: date-time, nullable: true }
+        categoryId: { type: string, format: uuid }
+        authorId: { type: string, format: uuid }
+        # No GET /reviewers in this API: the choices of this field are the project's to load.
+        reviewerId: { type: string, format: uuid, nullable: true }
+        tagIds:
+          type: array
+          items: { type: string, format: uuid }
+        keywords:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 30 }
+    PostUpdate:
+      type: object
+      required: [title, slug, status, categoryId, authorId, version]
+      properties:
+        title: { type: string, maxLength: 160 }
+        slug: { type: string, maxLength: 160, pattern: '^[a-z0-9-]+$' }
+        excerpt: { type: string, maxLength: 500 }
+        coverImageUrl: { type: string, format: uri, maxLength: 500 }
+        status: { $ref: '#/components/schemas/PostStatus' }
+        publishedAt: { type: string, format: date-time, nullable: true }
+        categoryId: { type: string, format: uuid }
+        authorId: { type: string, format: uuid }
+        # No GET /reviewers in this API: the choices of this field are the project's to load.
+        reviewerId: { type: string, format: uuid, nullable: true }
+        tagIds:
+          type: array
+          items: { type: string, format: uuid }
+        keywords:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 30 }
+        version: { type: integer }
+    PostPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Post' }
+        total: { type: integer }
+    ValidationError:
+      type: object
+      properties:
+        message: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+              code: { type: string }

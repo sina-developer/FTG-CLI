@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FilterView } from "../core/table-types";
+import { useFtg } from "../form/context";
+import type { Option } from "../widgets/types";
 import type { TableRuntime } from "./types";
 
 const ALL = "__all";
@@ -54,12 +56,41 @@ export function DebouncedInput({
   return <Input type={type ?? "text"} className={className ?? "h-8 w-44"} value={text} placeholder={label} aria-label={label} onChange={(event) => setText(event.target.value)} />;
 }
 
+/** The choices of a filter whose data source loads them (records of another entity). */
+function useFilterOptions(filter: FilterView, values: Record<string, string>): { options: Option[]; loading: boolean } {
+  const { dataSources } = useFtg();
+  // Read through a ref: a provider re-rendering with a new object must not reload the choices.
+  const sources = useRef(dataSources);
+  sources.current = dataSources;
+  const latest = useRef(values);
+  latest.current = values;
+  const [loaded, setLoaded] = useState<{ options: Option[]; loading: boolean }>({ options: [], loading: Boolean(filter.dataSource) });
+  useEffect(() => {
+    if (!filter.dataSource) return;
+    const source = sources.current[filter.dataSource];
+    if (!source) {
+      console.error(`ftg: data source "${filter.dataSource}" (filter "${filter.name}") is not registered. Pass it to <FtgProvider dataSources={{ "${filter.dataSource}": loader }}>.`);
+      setLoaded({ options: [], loading: false });
+      return;
+    }
+    let cancelled = false;
+    Promise.resolve(source({ field: filter.name, values: latest.current }))
+      .then((options) => !cancelled && setLoaded({ options, loading: false }))
+      .catch(() => !cancelled && setLoaded({ options: [], loading: false }));
+    return () => {
+      cancelled = true;
+    };
+  }, [filter.dataSource, filter.name]);
+  return loaded;
+}
+
 /** The control of one API filter: a dropdown for choices and yes/no, a text or date box otherwise. */
 export function FilterControl({ runtime, filter, className }: { runtime: TableRuntime; filter: FilterView; className?: string }) {
   const { ui, t, state, setState } = runtime;
   const label = t(filter.label);
   const value = state.filters[filter.name] ?? "";
   const set = (next: string) => setState({ filters: { [filter.name]: next } });
+  const loaded = useFilterOptions(filter, state.filters);
   if (filter.control === "select" || filter.control === "boolean") {
     const choices =
       filter.control === "boolean"
@@ -67,7 +98,10 @@ export function FilterControl({ runtime, filter, className }: { runtime: TableRu
             { value: "true", label: t("ftg.table.yes") },
             { value: "false", label: t("ftg.table.no") },
           ]
-        : (filter.choices ?? []).map((choice) => ({ value: choice.value, label: t(choice.label) }));
+        : filter.dataSource
+          ? // A value that came with the address is offered before its name has loaded, so it stays chosen.
+            [...loaded.options, ...(value !== "" && !loaded.options.some((option) => option.value === value) ? [{ value, label: loaded.loading ? "…" : value }] : [])]
+          : (filter.choices ?? []).map((choice) => ({ value: choice.value, label: t(choice.label) }));
     return (
       // An empty value cannot be a dropdown item in most kits, so "all" has a name of its own.
       <ui.Select value={value === "" ? ALL : value} onValueChange={(next) => set(next === ALL ? "" : next)}>

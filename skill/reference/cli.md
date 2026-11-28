@@ -53,7 +53,7 @@ Same flags as forms, minus `--layout`, plus:
 | `--features` | Table features joined with `+`. One list for all, or per operation: `listUsers=search+pagination`. Default: what the endpoint supports |
 | `--install-shadcn` | Add the components tables draw with (`table checkbox dropdown-menu badge skeleton dialog`) when some are missing, instead of failing with `UI_COMPONENTS_MISSING` |
 
-Feature names: `search`, `filters`, `column-search`, `view`, `refresh`, `export`, `column-resize`, `column-reorder`, `column-pin`, `row-selection`, `bulk-actions`, `virtual-scroll`, `grouping`, `tree`, `pivot`, `row-expand`, `row-edit`, `batch-edit`, `pagination`, `row-count`, `totals`. What each needs is in [tables.md](tables.md). A feature the endpoint cannot support fails with `TABLE_FEATURE_UNAVAILABLE` and the reason; two that cannot be combined fail with `TABLE_FEATURE_CONFLICT`.
+Feature names: `search`, `filters`, `column-search`, `view`, `refresh`, `export`, `column-resize`, `column-reorder`, `column-pin`, `row-selection`, `bulk-actions`, `virtual-scroll`, `grouping`, `tree`, `pivot`, `row-expand`, `row-edit`, `batch-edit`, `pagination`, `row-count`, `totals`, `create`. What each needs is in [tables.md](tables.md). A feature the endpoint cannot support fails with `TABLE_FEATURE_UNAVAILABLE` and the reason; two that cannot be combined fail with `TABLE_FEATURE_CONFLICT`.
 
 Generating again without `--features` keeps the features chosen before.
 
@@ -66,6 +66,7 @@ Generating again without `--features` keeps the features chosen before.
   "files": [{ "path": "src/features/create-user/model/create-user.form.ts", "action": "create" }],
   "forms": [{ "entity": "user", "feature": "create-user", "operation": "createUser", "file": "…", "component": "…", "exportName": "createUserForm" }],
   "tables": [],
+  "dataSources": { "generated": [{ "name": "category.options", "operation": "listCategories", "file": "…" }], "toRegister": ["reviewer.options"] },
   "warnings": [{ "code": "UNPAIRED_FIELD", "message": "…", "fix": "…" }],
   "validate": { "ok": true, "errors": [], "warnings": [] }
 }
@@ -101,7 +102,7 @@ A requirement is one key, all of several (`a+b`) or any of several (`a|b`). `{en
 ftg preview create-user --no-open --json
 ```
 
-Serves one generated form or table with the project's components against a stand-in backend and prints `{ "url": … }`. It runs until stopped, so start it in the background and stop it when done.
+Serves one generated form or table with the project's components against a stand-in backend and prints `{ "url": … }`. It runs until stopped, so start it in the background and stop it when done. `tailwind: "none"` with a `PREVIEW_UNSTYLED` warning means the page has no styles; its `fix` is the package to install.
 
 ```bash
 ftg preview --inputs --no-open --json

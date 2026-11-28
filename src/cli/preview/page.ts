@@ -283,7 +283,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NuqsAdapter } from "nuqs/adapters/react";
 import { FtgProvider } from "${PACKAGE_NAME}/form";
 import { FtgTable } from "${PACKAGE_NAME}/table";
-import { createSampleApi } from "${PACKAGE_NAME}/testing";
+import { createSampleApi, sampleDataSources } from "${PACKAGE_NAME}/testing";
 import "${PREVIEW.css}";
 import { ui } from ${JSON.stringify(imports.ui)};
 import { table, title } from "${PREVIEW.form}";
@@ -316,6 +316,9 @@ function App() {
     [rows],
   );
 
+  // Filters that load their choices get the records the sample rows point at.
+  const dataSources = useMemo(() => (table ? sampleDataSources([table]) : {}), []);
+
   if (!table) return h("p", { style: { padding: "24px", font: "14px system-ui" } }, "ftg preview: this file does not export a table.");
   if (!ui.TableRow || !ui.DropdownMenu) {
     return h("p", { style: { padding: "24px", font: "14px system-ui" } }, "ftg preview: ftg.ui.ts does not provide the components tables draw with. Run ftg generate table again to see what to add.");
@@ -345,13 +348,13 @@ function App() {
       h(
         QueryClientProvider,
         { client },
-        h(NuqsAdapter, null, h(FtgProvider, { ui, apis: { [table.query.api]: api }, navigate: (href) => setWent(href) }, h(FtgTable, { key: rows, table }))),
+        h(NuqsAdapter, null, h(FtgProvider, { ui, apis: { [table.query.api]: api }, dataSources, navigate: (href) => setWent(href) }, h(FtgTable, { key: rows, table }))),
       ),
     ),
     h(
       "div",
       { style: panel, "data-ftg-preview-requests": requests.length },
-      went ? h("div", null, "A row action would open: " + went) : null,
+      went ? h("div", null, "The table would open: " + went) : null,
       requests.length === 0
         ? h("p", { style: { opacity: 0.6 } }, "The requests the table makes show up here. Nothing leaves this page.")
         : requests.map((request, index) => h("div", { key: requests.length - index, style: { opacity: index === 0 ? 1 : 0.55 } }, request)),

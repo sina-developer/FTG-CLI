@@ -23,6 +23,20 @@ The documents it is built from are in [docs/](docs):
 | [forms-tables-system.md](docs/forms-tables-system.md) | The design of the forms and tables system |
 | [ftg-guard-integration.md](docs/ftg-guard-integration.md) | The design of permissions, with a table of what is built and what differs |
 
+## Install
+
+The package is not on npm yet. Install it from its git repository; it builds itself on install (`prepare` runs `tsup`), so no build step of your own is needed:
+
+```bash
+npm i github:sina-developer/FTG-CLI
+```
+
+The repository is private, so the machine (or CI) needs git access to it. To pin a version, add a tag or a commit: `github:sina-developer/FTG-CLI#v0.11.0`. With pnpm, allow the build script (`pnpm.onlyBuiltDependencies: ["ftg"]`), or it installs without `dist/`.
+
+From a clone, the way the playground does it: `npm run build`, `npm pack`, then `npm i ../ftg/ftg-<version>.tgz`.
+
+Peer dependencies are yours to add: `react-hook-form` for forms; `@tanstack/react-table`, `@tanstack/react-query` and `nuqs` for tables. `ftg init` and `ftg generate table` name what is missing.
+
 ## Quick start
 
 ```bash
@@ -46,6 +60,7 @@ Then wire the app once:
 import { FtgProvider } from "ftg/form";
 import { ui } from "@/ftg/ftg.ui";
 import { dataSources, widgets } from "@/ftg/registry";
+import { options } from "@/ftg/options.gen"; // written by ftg once a form or table needs choices from the API
 import { CreateUserForm } from "@/features/create-user";
 
 // `request` is yours: base URL, auth and headers stay in the project.
@@ -54,14 +69,14 @@ const core = { request: async ({ method, path, body }) => {
   return { status: response.status, data: await response.json().catch(() => null) };
 } };
 
-<FtgProvider ui={ui} apis={{ core }} dataSources={dataSources} widgets={widgets}>
+<FtgProvider ui={ui} apis={{ core }} options={options} dataSources={dataSources} widgets={widgets}>
   <CreateUserForm onSuccess={(user) => router.push(`/users/${user.id}`)} />
 </FtgProvider>
 ```
 
 Edit forms take `params={{ id }}` and load their record through the paired `GET`, or take the record directly as `initial`.
 
-Tailwind must see the engine's classes. In your global CSS, after the UI kit:
+Tailwind must see the engine's classes. `ftg init` adds this line to your global stylesheet when it finds one (the file shadcn recorded, or the usual `globals.css` / `index.css`); otherwise add it yourself, after the UI kit:
 
 ```css
 @import "tailwindcss";
@@ -168,10 +183,14 @@ src/features/list-products/
 
 | Where | Features |
 | --- | --- |
-| Toolbar | `search`, `column-search` (a search box with a column picker), `filters`, `view` (show/hide columns, compact rows, reset), `refresh`, `export` (CSV) |
+| Toolbar | `search`, `column-search` (a search box with a column picker), `filters`, `view` (show/hide columns, compact rows, reset), `refresh`, `export` (CSV), `create` (a "New" button) |
 | Columns | `column-resize`, `column-reorder`, `column-pin` |
 | Rows | `row-selection`, `bulk-actions`, `virtual-scroll`, `grouping`, `tree`, `pivot`, `row-expand`, `row-edit`, `batch-edit` |
 | Footer | `pagination`, `row-count`, `totals` |
+
+**A filter by another record is a dropdown of names.** A query parameter named `<name>Id` beside a reference `<name>` on the rows (`categoryId` with `category`, or `tagId` with a list `tags`) becomes a select that loads its choices from the data source `<name>.options`, the same one the form's field uses. Nobody types an ID.
+
+**The New button.** When the list's path also has a `POST`, the table gets the `create` feature: a button that goes to `options.to` (`/posts/new` by default; change it to your route) through the provider's `navigate`. A user without permission for that endpoint does not see it.
 
 Filters and searches are on the toolbar; nothing is put inside header cells. A table either pages or scrolls: `pagination` and `virtual-scroll` cannot be on together.
 
@@ -261,7 +280,7 @@ ftg generate table --from openapi/sales-api.yaml --operation listCustomers --fea
 
 **In the URL.** Page, sort, search and filters are kept in the URL, so a view can be shared and the back button works. Pass `urlState={false}` for a table in a dialog.
 
-**Cells:** `text`, `number`, `money`, `date`, `datetime`, `badge` (enums), `boolean`, `email`, `link`. Text is always escaped, and links only follow `http`, `https`, `mailto` and `tel`.
+**Cells:** `text`, `number`, `money`, `date`, `datetime`, `badge` (enums), `boolean`, `email`, `link`, `list`. A list of references (`tags: [{ id, name }]`) or of plain values gets a `list` column: the names side by side, the first three and a count of the rest, all of them in the tooltip and in the CSV export. Text is always escaped, and links only follow `http`, `https`, `mailto` and `tel`.
 
 **Row actions:** Edit (when the API has `PUT`/`PATCH`; it navigates to `/products/{id}/edit`, change `to` to your route) and Delete (when the API has `DELETE`; asks first, also for several selected rows).
 
@@ -293,6 +312,30 @@ Wire it once, beside the form provider:
 ```
 
 To add a toolbar item, footer or behavior of your own, see [docs/adding-a-table-feature.md](docs/adding-a-table-feature.md).
+
+## Choices from the API
+
+A field or a filter that points at another record needs that record's names to choose from. ftg calls the thing that loads them a data source, and names it by one rule: **the field's name without its `Id` or `Ids`, then `.options`**. `categoryId` loads `category.options`; so does a `categoryId` filter on a table; `tagIds` loads `tag.options`.
+
+**ftg writes the loader when the spec has the list.** For `category.options` it looks for a `GET` on a collection named after the record (`/categories`, no path parameters) whose rows have an `id` and a `name` (or `title`, `label`, `code`). When there is one, generating a form or a table also writes:
+
+- `entities/category/api/category.options.gen.ts`: which request to make, where the rows are in the answer, and which keys are the value and the label. Plain data, read from the spec.
+- `src/ftg/options.gen.ts`: the list of all of them.
+
+Pass that list to the provider once, and every such dropdown works with no code of yours:
+
+```tsx
+import { options } from "@/ftg/options.gen";
+
+<FtgProvider ui={ui} apis={{ core }} options={options}>
+```
+
+- The request goes through your own API client (`apis`), so auth and headers are yours as always. Fields that ask at the same moment share one request.
+- A paged list endpoint is asked for its largest page (200 at most), and the command says so (`OPTIONS_FIRST_PAGE`). That is right for a short list; a long one needs a loader of your own until lookups with search are built.
+- **Yours wins.** A data source of the same name in `dataSources` replaces the generated one.
+- **What is left is named once.** For a field with no list endpoint in the spec, the command prints the names with the lines to paste (`DATA_SOURCES_TO_REGISTER`); `ftg validate` warns about exactly those and no others.
+
+Forms generated before 0.11.0 keep the names they have (`roles.options` for a list of IDs); only newly generated ones follow the one rule.
 
 ## What a form sends
 
@@ -441,12 +484,13 @@ Each form gets a test file beside its component, `features/<feature>/ui/<feature
 
 Edit forms also check that the record is loaded through the paired `GET` and shown.
 
-Each table gets one too, `features/<feature>/ui/<feature>-table.test.tsx`. It checks that the columns and the API's rows show, and then only what that table and its endpoint have: that the next page, a sort, a filter and a search are asked of the API with the parameters the spec names, and that a row is deleted only after it is confirmed.
+Each table gets one too, `features/<feature>/ui/<feature>-table.test.tsx`. Its columns are read from the table file when the test runs, so hiding, adding or renaming a column there does not fail it (a test about one column, such as sorting by it, is skipped once that column is hidden). It checks that the columns and the API's rows show, and then only what that table and its endpoint have: that the next page, a sort, a filter and a search are asked of the API with the parameters the spec names, and that a row is deleted only after it is confirmed.
 
 - The values are worked out at generation time and written into the file as plain literals, so the test reads as expectations and fails when the form or its api definition drifts.
 - Tests draw with `testUi` from `ftg/testing` (native elements) and a flat layout, so they check the form's data contract and do not depend on your UI kit or on the form being a wizard or tabs.
 - When no valid value can be worked out for a field (a required field with an unusual `pattern`, an array or object), the affected tests are written as `it.todo` with the reason, and the command warns. Nothing is guessed.
 - Without a runner no test is written and the command says what to install. `--no-tests` skips them.
+- A project with Vitest but no Vitest or Vite config gets a minimal `vitest.config.mts`, once: the `jsdom` environment, JSX compiled whatever tsconfig says (Next.js sets `"jsx": "preserve"`), and the import aliases of tsconfig (`@/…`). It is yours from then on.
 - A test file is yours to extend: like a form file, it is replaced silently only while untouched.
 
 Needed in the project: `vitest jsdom @testing-library/react @testing-library/user-event msw` (for Jest: `jest jest-fixed-jsdom` instead of `vitest jsdom`). The Jest output is generated but has not been run against a real Jest setup yet.
@@ -465,7 +509,8 @@ Opens the form in your browser, drawn with your own components and your styleshe
 - **Live:** saving the form or table file updates the page.
 - **What you can try:** dark mode, RTL, a server that rejects the submit (to see where errors land), and a panel showing the exact request body each submit would send. Edit forms start with a sample record; dropdowns get sample options.
 - **In `ftg create`:** the layout step of a form and the features step of a table always show the terminal sketch and, where it can run, offer "Open live preview". The page then follows each choice you try, before the form or table is written.
-- **Works without a Vite config:** in a Next.js project it uses your tsconfig aliases and your PostCSS setup (Tailwind through `@tailwindcss/postcss`). It needs `vite` installed, which is already there if the project uses Vitest.
+- **Works without a Vite config:** in a Next.js project it uses your tsconfig aliases. It needs `vite` installed, which is already there if the project uses Vitest.
+- **Tailwind without a Vite config:** when the project's PostCSS config runs Tailwind, the preview uses that. When it does not (a project that builds Tailwind through its bundler alone), the preview loads Tailwind's own plugin from the project by itself: `@tailwindcss/vite` if installed, else `@tailwindcss/postcss`. With neither, the page still opens, unstyled, and the command says what to install (`PREVIEW_UNSTYLED`; `npm i -D @tailwindcss/postcss`, which changes nothing about how your app is built).
 - **No desktop browser** (SSH, CI, no display): the server starts and prints the URL without opening anything; the wizard falls back to the sketch. `--no-open` does the same on request, `--port` picks the port, `--json` prints the URL as one JSON document.
 - The stylesheet is the one shadcn recorded in `components.json`, or the usual `globals.css` / `index.css`. If none is found the page says so and uses plain Tailwind.
 
@@ -517,6 +562,7 @@ Rendered inside your own provider it also shows the widgets your project registe
 - A form file is rewritten silently only if it is exactly what ftg last wrote (its hash is in `*.source.json`).
 - If you edited it, ftg asks: keep yours, replace, show the diff, or write the new version beside it as `.new`. Without a terminal, pass `--on-conflict keep|replace|new`; with no flag the command stops with exit code 2 and changes nothing.
 - All files are written at the end, after every question is answered. `--dry-run` shows the plan and writes nothing.
+- Two commands at once are safe: while one writes, `ftg validate` waits for it instead of reading a project that is half new (a contract that already names a field its form does not have yet). If the writer takes longer than ten seconds, validate says so (`WRITE_IN_PROGRESS`).
 
 ## Rules the CLI follows
 
@@ -525,6 +571,51 @@ Rendered inside your own provider it also shows the widgets your project registe
 - No prompt without a terminal: the command fails with exit code 2 and names the missing flag.
 - Every error says how to fix it.
 - Schemas are plain data. Functions (data sources, custom transforms, widgets) are registered by name; `ftg validate` rejects a function inside a schema.
+
+## Next.js
+
+Forms and tables are Client Components (`ftg/form` and `ftg/table` start with `"use client"`), and so are the generated components that wrap them. Render them from a page and pass what the route knows as props. The provider goes in a client file of its own (`app/providers.tsx`) that the root layout renders.
+
+**An edit page.** The form needs the record's ID from the route. Read `params` in the page, a Server Component, and hand the ID down:
+
+```tsx
+// app/posts/[id]/edit/page.tsx
+import { UpdatePostForm } from "@/features/update-post";
+
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <UpdatePostForm params={{ id }} />;
+}
+```
+
+**With `cacheComponents: true`** (what new Next.js 16 apps have in `next.config`), reading `params` is uncached data and must happen under `<Suspense>`, or the build stops with "uncached data was accessed outside of `<Suspense>`". Keep the page itself static and await inside the boundary:
+
+```tsx
+// app/posts/[id]/edit/page.tsx
+import { Suspense } from "react";
+import { UpdatePostForm } from "@/features/update-post";
+
+export default function Page({ params }: { params: Promise<{ id: string }> }) {
+  return (
+    <Suspense fallback={<p>Loading…</p>}>
+      <EditPost params={params} />
+    </Suspense>
+  );
+}
+
+async function EditPost({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <UpdatePostForm params={{ id }} />;
+}
+```
+
+A Client Component page that calls `use(params)` needs the same boundary above it. The same goes for a table: it keeps its page, sort and filters in the URL, so wrap `<ListPostsTable />` in `<Suspense>` too (nuqs reads the search params).
+
+**Route handlers.** With `cacheComponents` on, `export const dynamic = …` in a route handler is rejected: remove it. Handlers are dynamic by default there; caching is opted into with `"use cache"`.
+
+**The New button and the Edit action** go to `/posts/new` and `/posts/{id}/edit` through the provider's `navigate`: pass `navigate={router.push}` and make pages at those routes, or change `to` in the table file.
+
+`ftg init` reads `next.config` and repeats the part that applies in its next steps.
 
 ## shadcn/ui
 
@@ -610,12 +701,13 @@ Things worth knowing:
 
 - **Options** go in the field view, next to `widget`: `{ name: "card", widget: "masked", options: { mask: "####-####-####-####" }, … }`. `ftg validate` reports a widget on a field it cannot hold (`WIDGET_TYPE_MISMATCH`) and a missing required option (`WIDGET_OPTION_MISSING`).
 - **A project-wide choice** goes in `ftg.config.ts`: `defaultWidgets: { date: "jalali-date" }` makes every newly generated date field a Persian calendar; `{ "multi-select": "transfer-list" }` works the same way. Existing form files are not touched.
-- **A list of IDs** (`roleIds`) is paired with the list of references it is read as (`roles: [{ id, name }]`), and loads its choices from the data source `roles.options`.
+- **A list of IDs** (`roleIds`) is paired with the list of references it is read as (`roles: [{ id, name }]`), and loads its choices from the data source `role.options` (see [Choices from the API](#choices-from-the-api)).
 - **Choices that depend on another field** (a city on its country): the spec says so with `x-depends-on`, the form file gets `dependsOn`, and the data source receives the form's values. When the other field changes, the choices are loaded again and a choice that is no longer offered is cleared.
 - **`tree-select`** needs a data source whose options say where they sit: `{ value, label, parent }`.
 - **`jalali-date`** opens its calendar under the box without a popover component, so it works with the UI kit the project already has. The same goes for `slider` (the browser's own range input) and the others: none of the inputs needs a new shadcn component.
 - **Your own widget keeps its name.** If your project registered a widget before ftg had one with that name (`tags`, say), yours keeps drawing its fields after an upgrade and ftg's stands aside; `ftg validate` mentions it (`WIDGET_SHADOWS_BUILTIN`). The fourteen original ones (`text` … `line-items`) cannot be replaced.
 - `examples/events-api.yaml` uses most of these.
+- **What the text is comes before how long it may be.** A long web address (`format: uri`, `maxLength: 500`) is a `url` input, not a text area; only plain text without a format becomes a `textarea` for being longer than 255 characters.
 - **To see them all, live:** `ftg preview --inputs` (see [Live preview](#live-preview)).
 
 Two ways to add one:
@@ -634,4 +726,4 @@ npm run build     # tsup → dist/
 
 ## Not built yet
 
-For tables: a "New" button. Within stage 4: a pivot by more than one column each way, a pivot worked out by the server, one request for a whole batch (rows are saved one by one), and a warning before leaving the page with unsaved changes. Within stage 3: moving between cells with the arrow keys, a "reload or overwrite" choice on a conflict; in a grid of lines, rules per line (`visibleWhen`), reordering lines by dragging, and a list inside a line. Within stage 2: grouping by more than one column, grouping and totals calculated by the server, children loaded when a parent is opened, and which groups, parents and details are open is not kept in the URL. Also: a shared-package target in monorepos, `ftg api diff`, `ftg doctor`, file uploads and lists of plain values (tags). For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md).
+Lookups with search for long lists of choices (a generated data source loads one page). Within stage 4: a pivot by more than one column each way, a pivot worked out by the server, one request for a whole batch (rows are saved one by one), and a warning before leaving the page with unsaved changes. Within stage 3: moving between cells with the arrow keys, a "reload or overwrite" choice on a conflict; in a grid of lines, rules per line (`visibleWhen`), reordering lines by dragging, and a list inside a line. Within stage 2: grouping by more than one column, grouping and totals calculated by the server, children loaded when a parent is opened, and which groups, parents and details are open is not kept in the URL. Also: a shared-package target in monorepos, `ftg api diff`, `ftg doctor`, file uploads and lists of plain values (tags). For permissions: per-section and per-slot rules, clearing caches when the user's context changes, strict mode and `ftg guard inventory` from [docs/ftg-guard-integration.md](docs/ftg-guard-integration.md).

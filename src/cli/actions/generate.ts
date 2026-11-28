@@ -6,13 +6,14 @@ import { apiFile, apiGenFile, buildFormView, entityIndexFile, featureIndexFile, 
 import { defaultLayout, findPreset, layoutPresets } from "../gen/layouts";
 import { buildTableView, defaultFeatures, editFor, queryFile, queryGenFile, tableFile, tableIndexFile, tableUiFile, type TableView } from "../gen/table";
 import { buildTableTest } from "../gen/table-tests";
+import { optionsGenFile, optionsIndexFile, planOptions, readOptionsFile, registerBlock } from "../gen/options";
 import { buildFormTest, testDependencies, type TestRunner } from "../gen/tests";
 import { buildResource, listOperations, type Diagnostic, type ResourceIR } from "../openapi/ir";
 import { buildList, type ListIR } from "../openapi/list";
 import { hashText, loadSpec, type LoadedSpec } from "../openapi/load";
 import { findProjectRoot, loadConfig, statePath, type LoadedConfig } from "../project/config";
 import { dependencyAvailable } from "../project/detect";
-import { checkName, importSpecifier } from "../project/layout";
+import { checkName, findFiles, importSpecifier, tsAliases } from "../project/layout";
 import { assertBaseUiAdaptable, inspectShadcn, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
 import { CliError, EXIT, missingFlag, type CommandResult } from "../util/output";
 import { isUrl, kebab, relativePosix } from "../util/paths";
@@ -293,6 +294,46 @@ export async function prepare(options: Pick<GenerateOptions, "cwd" | "from" | "o
   return { loaded, spec, specSource, api, resources, warnings };
 }
 
+const VITE_CONFIGS = ["vitest.config", "vite.config"].flatMap((name) => ["ts", "mts", "cts", "js", "mjs", "cjs"].map((ext) => `${name}.${ext}`));
+
+/** Whether Vitest already has a config to read: its own, or the project's Vite config. */
+export function hasViteConfig(projectRoot: string): boolean {
+  return VITE_CONFIGS.some((name) => existsSync(path.join(projectRoot, name))) || existsSync(path.join(projectRoot, "vitest.workspace.ts"));
+}
+
+/**
+ * The least a project needs to run the generated tests: a browser-like environment, JSX compiled
+ * whatever tsconfig says, and the import aliases of tsconfig.
+ */
+export function vitestConfigFile(projectRoot: string): string {
+  const aliases = tsAliases(projectRoot).map((alias) => `      ${JSON.stringify(alias.prefix)}: path.join(root, ${JSON.stringify(relativePosix(projectRoot, alias.dir))}),`);
+  return `// Written by ftg, because the generated tests need a Vitest config and the project had none.
+// Yours from here on: ftg never rewrites it.
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+
+// Compile JSX whatever tsconfig says (Next.js sets "jsx": "preserve", which a test runner cannot run).
+// Vite 8 reads \`oxc\`, older versions \`esbuild\`.
+const jsx: Record<string, unknown> = { esbuild: { jsx: "automatic" }, oxc: { jsx: { runtime: "automatic" } } };
+
+export default defineConfig({
+  ...jsx,
+  resolve: {
+    alias: {
+${aliases.join("\n")}
+    },
+  },
+  test: {
+    // Forms and tables are drawn into a simulated browser page.
+    environment: "jsdom",
+  },
+});
+`;
+}
+
 export async function runGenerate(options: GenerateOptions): Promise<CommandResult> {
   const prepared = await prepare(options);
   const { loaded, spec, specSource, api } = prepared;
@@ -315,6 +356,11 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
         fix: `Install a runner (npm i -D ${testDependencies.vitest.join(" ")}) and run the command again, or pass --no-tests.`,
       });
     } else {
+      // Tests that cannot start are no use: a project with Vitest but no config gets a minimal one, once.
+      if (runner === "vitest" && !hasViteConfig(projectRoot)) {
+        const configPath = path.join(projectRoot, "vitest.config.mts");
+        files.push({ path: configPath, rel: rel(configPath), content: vitestConfigFile(projectRoot), kind: "once" });
+      }
       const missing = testDependencies[runner].filter((name) => !dependencyAvailable(projectRoot, name));
       if (missing.length > 0) {
         testWarnings.push({
@@ -438,6 +484,62 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
     }
   }
 
+  // ---- choices of fields and filters that point at another record
+  // Every data source the generated forms and tables name. Where the spec has a list of those
+  // records, ftg writes how to load them; the rest stay the project's to write, and are named once.
+  const wantedSources = new Set<string>();
+  for (const resource of prepared.resources) {
+    for (const id of resource.requested) {
+      for (const view of (resource.views[id] as FormView).sections.flatMap((section) => section.fields)) {
+        if (view.dataSource) wantedSources.add(view.dataSource);
+        for (const column of view.columns ?? []) if (column.dataSource) wantedSources.add(column.dataSource);
+      }
+    }
+    for (const entry of resource.tables) {
+      for (const filter of entry.view.filters) if (filter.dataSource) wantedSources.add(filter.dataSource);
+      for (const view of entry.view.edit?.fields ?? []) if (view.dataSource) wantedSources.add(view.dataSource);
+    }
+  }
+  const generatedSources: { name: string; operation: string; file: string }[] = [];
+  const optionFiles = new Map<string, { exportName: string; name: string }>();
+  for (const scanRoot of loaded.layout.scanRoots) {
+    for (const file of findFiles(scanRoot, [".options.gen.ts"])) {
+      const known = readOptionsFile(file);
+      if (known) optionFiles.set(file, known);
+    }
+  }
+  for (const name of [...wantedSources].sort()) {
+    const planned = planOptions(spec, name, api);
+    if (!planned) continue;
+    const file = path.join(loaded.layout.entityDir(checkName("entity", planned.entity)), "api", `${planned.fileName}.ts`);
+    files.push({ path: file, rel: rel(file), content: optionsGenFile(planned, specSource), kind: "generated" });
+    optionFiles.set(file, { exportName: planned.exportName, name });
+    generatedSources.push({ name, operation: planned.def.operation, file: rel(file) });
+    testWarnings.push(...planned.warnings);
+  }
+  const optionsIndex = path.join(loaded.root, "options.gen.ts");
+  const firstOptions = optionFiles.size > 0 && !existsSync(optionsIndex);
+  if (optionFiles.size > 0) {
+    const entries = [...optionFiles.entries()].map(([file, known]) => ({ exportName: known.exportName, specifier: importSpecifier(projectRoot, optionsIndex, file.replace(/\.ts$/, ""), true) }));
+    files.push({ path: optionsIndex, rel: rel(optionsIndex), content: optionsIndexFile(entries), kind: "generated" });
+  }
+  const loadable = new Set([...[...optionFiles.values()].map((known) => known.name), ...(loaded.config.registry?.dataSources ?? [])]);
+  const unregistered = [...wantedSources].filter((name) => !loadable.has(name)).sort();
+  if (firstOptions) {
+    testWarnings.push({
+      code: "OPTIONS_NOT_WIRED",
+      message: `${rel(optionsIndex)} now lists the choices ftg can load by itself (${generatedSources.map((source) => source.name).join(", ")}), but the provider does not get them yet.`,
+      fix: `Once: import { options } from "${importSpecifier(projectRoot, path.join(projectRoot, "src", "app.tsx"), optionsIndex.replace(/\.ts$/, ""), true)}" and pass <FtgProvider options={options} …>.`,
+    });
+  }
+  if (unregistered.length > 0) {
+    testWarnings.push({
+      code: "DATA_SOURCES_TO_REGISTER",
+      message: `The spec has no list endpoint for these choices, so they are yours to load: ${unregistered.join(", ")}.`,
+      fix: `Write a loader for each and list the names in ftg.config.ts:\n${registerBlock(unregistered, `${loaded.config.root}/registry/index.ts`)}`,
+    });
+  }
+
   // Message keys are added, never changed: a translated or reworded label survives regeneration.
   const catalogPath = path.join(loaded.messagesDir, `${loaded.config.defaultLocale}.json`);
   let catalog: Record<string, string> = {};
@@ -548,6 +650,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
     tables,
     files: items.map((item) => ({ path: item.action === "new" ? `${item.rel}.new` : item.rel, action: item.action })),
     messageKeysAdded: addedKeys.length,
+    dataSources: { generated: generatedSources, toRegister: unregistered },
     warnings,
   };
   if (options.dryRun) return result;

@@ -3,13 +3,13 @@ import path from "node:path";
 import type { FtgConfig } from "../../core/types";
 import { PACKAGE_NAME } from "../../core/version";
 import { configExists, configFile, CONFIG_FILE, findProjectRoot, loadConfig } from "../project/config";
-import { detectWorkspace, hasDependency, readPackageJson } from "../project/detect";
+import { detectWorkspace, findGlobalCss, hasDependency, readPackageJson } from "../project/detect";
 import { findFiles } from "../project/layout";
 import { assertBaseUiAdaptable, inspectShadcn, runShadcn, shadcnCommand, uiFile } from "../project/shadcn";
 import { CliError, missingFlag, type CommandResult } from "../util/output";
 import { relativePosix } from "../util/paths";
 import { commit, plan, type PlannedFile } from "../write";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 export type InitOptions = {
   cwd: string;
@@ -70,6 +70,32 @@ export const widgets: Record<string, WidgetComponent> = {};
 /** Option loaders: \`dataSource: "country.options"\` in a form. */
 export const dataSources: Record<string, DataSource> = {};
 `;
+}
+
+const STYLES_IMPORT = `@import "${PACKAGE_NAME}/styles.css";`;
+
+/**
+ * The project's global stylesheet with the line that lets Tailwind see the engines' classes,
+ * right after `@import "tailwindcss"`. Undefined when the line (or an older `@source` to the
+ * package) is already there, or when the file does not set Tailwind 4 up this way.
+ */
+export function withStylesImport(css: string): string | undefined {
+  if (css.includes(`${PACKAGE_NAME}/styles.css`) || new RegExp(`@source\\s+["'][^"']*node_modules/${PACKAGE_NAME}/dist`).test(css)) return undefined;
+  const eol = css.includes("\r\n") ? "\r\n" : "\n";
+  const lines = css.split(/\r?\n/);
+  const tailwind = lines.findIndex((line) => /^\s*@import\s+["']tailwindcss["']/.test(line));
+  if (tailwind < 0) return undefined;
+  lines.splice(tailwind + 1, 0, `/* Lets Tailwind see the classes the ${PACKAGE_NAME} form and table engines use. */`, STYLES_IMPORT);
+  return lines.join(eol);
+}
+
+/** Whether a Next.js project has `cacheComponents` on (the default of new Next.js 16 apps). */
+export function nextCacheComponents(projectRoot: string): boolean {
+  for (const name of ["next.config.ts", "next.config.mjs", "next.config.js", "next.config.cjs"]) {
+    const file = path.join(projectRoot, name);
+    if (existsSync(file)) return /\bcacheComponents\s*:\s*true\b/.test(readFileSync(file, "utf8"));
+  }
+  return false;
 }
 
 export async function runInit(options: InitOptions): Promise<CommandResult> {
@@ -194,6 +220,11 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
     file(path.join(root, "templates", ".gitkeep"), ""),
     ...config.locales.map((locale) => file(path.resolve(projectRoot, config.messages, `${locale}.json`), "{}\n")),
   ];
+  // Without this line forms and tables render unstyled, so init adds it instead of asking for it.
+  const globalCss = findGlobalCss(projectRoot);
+  const styled = globalCss ? withStylesImport(readFileSync(path.join(projectRoot, globalCss), "utf8")) : undefined;
+  const hasStyles = Boolean(globalCss) && (styled !== undefined || readFileSync(path.join(projectRoot, globalCss as string), "utf8").includes(PACKAGE_NAME));
+  if (globalCss && styled !== undefined) files.push({ path: path.join(projectRoot, globalCss), rel: globalCss, content: styled, kind: "generated" });
 
   const items = await plan(files);
   // The skill goes in with the rest. A skill file someone edited is left as it is: init never asks about it.
@@ -204,8 +235,15 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
   const nextSteps: string[] = [];
   if (!hasDependency(pkg, PACKAGE_NAME)) nextSteps.push(`Add ${PACKAGE_NAME} to this project's dependencies.`);
   if (!hasDependency(pkg, "react-hook-form")) nextSteps.push("Install the form engine's peer dependency: react-hook-form.");
+  if (!hasStyles) nextSteps.push(`Let Tailwind see the engine's classes: add \`${STYLES_IMPORT}\` after \`@import "tailwindcss";\` in your global CSS (Tailwind 4). ftg found no stylesheet to add it to.`);
+  if (hasDependency(pkg, "next")) {
+    nextSteps.push(
+      nextCacheComponents(projectRoot)
+        ? `Next.js with cacheComponents: a page that reads \`params\` for an edit form must do it under <Suspense>, in a Server Component that awaits them and passes the id to the form. Route handlers must not export \`dynamic\`. The page pattern is in the ${PACKAGE_NAME} README under "Next.js".`
+        : `Next.js: forms and tables are Client Components; render them from a page and pass route params as props. The page patterns are in the ${PACKAGE_NAME} README under "Next.js".`,
+    );
+  }
   nextSteps.push(
-    `Let Tailwind see the engine's classes: add \`@source "<path to>/node_modules/${PACKAGE_NAME}/dist";\` after \`@import "tailwindcss";\` in your global CSS.`,
     `Wrap the app once: <FtgProvider ui={ui} apis={{ ${config.defaultApi}: { request } }}> with \`ui\` from ${config.root}/ftg.ui.ts.`,
     `Generate a form: \`ftg create\`. Each form goes into its own feature (${config.paths.feature}), its model into the entity (${config.paths.entity}).`,
   );

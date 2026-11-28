@@ -1,7 +1,7 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
 import type { AccessDef, PermissionAdapter } from "../core/access";
 import { builtinTransforms, type TransformRegistry } from "../core/transforms";
-import type { Conventions, Message } from "../core/types";
+import type { Conventions, Message, OptionsDef } from "../core/types";
 import type { FtgUiContract } from "../core/ui-contract";
 import { builtinCells, type CellComponent } from "../table/cells";
 import { builtinTableFeatures } from "../table-features/components";
@@ -10,6 +10,7 @@ import { builtinWidgets } from "../widgets/components";
 import { isFixedWidget, metasFor } from "../widgets/metas";
 import type { Option, Translate, WidgetComponent, WidgetMeta } from "../widgets/types";
 import { engineMessages, interpolate } from "./messages";
+import { optionsLoader } from "./options";
 
 export type ApiRequest = { method: string; path: string; body?: unknown };
 export type ApiResponse = { status: number; data: unknown };
@@ -43,6 +44,12 @@ export type FtgProviderProps = {
    */
   widgets?: Record<string, WidgetComponent>;
   dataSources?: Record<string, DataSource>;
+  /**
+   * Choices ftg loads by itself, each from a list endpoint of the API: the list in the generated
+   * `options.gen.ts`. Each becomes a data source under its own name, asked through `apis`. A
+   * data source of the same name in `dataSources` replaces it.
+   */
+  options?: OptionsDef[];
   transforms?: TransformRegistry;
   /** Project cell types by name, for table columns. A project name never replaces a built-in one. */
   cells?: Record<string, CellComponent>;
@@ -84,6 +91,18 @@ type FtgContextValue = {
 
 const FtgContext = createContext<FtgContextValue | null>(null);
 
+/**
+ * Two sets of data sources as one: `first` is asked as it is, `second` only for a name it does
+ * not have. `first` is not copied, so an object that answers names on the fly (a Proxy) keeps
+ * doing so.
+ */
+function layered(first: Record<string, DataSource>, second: Record<string, DataSource>): Record<string, DataSource> {
+  return new Proxy(first, {
+    get: (target, name, receiver) => (Reflect.get(target, name, receiver) as DataSource | undefined) ?? (typeof name === "string" ? second[name] : undefined),
+    has: (target, name) => Reflect.has(target, name) || (typeof name === "string" && name in second),
+  });
+}
+
 const noTranslate: UseTranslate = () => () => undefined;
 const noAccess: Record<string, AccessDef> = {};
 const noRowDetails: Record<string, RowDetailComponent> = {};
@@ -115,6 +134,14 @@ export function FtgProvider(props: FtgProviderProps) {
     return out;
   }, [props.widgets]);
   const widgetMeta = useMemo(() => metasFor(Object.keys(props.widgets ?? {})), [props.widgets]);
+  // The generated loaders ask through whatever API clients the provider has at that moment.
+  const apisNow = useRef(props.apis ?? {});
+  apisNow.current = props.apis ?? {};
+  const dataSources = useMemo<Record<string, DataSource>>(() => {
+    const own = props.dataSources ?? {};
+    if (!props.options || props.options.length === 0) return own;
+    return layered(own, Object.fromEntries(props.options.map((def) => [def.name, optionsLoader(def, () => apisNow.current)])));
+  }, [props.options, props.dataSources]);
   const transforms = useMemo(() => ({ ...props.transforms, ...builtinTransforms }), [props.transforms]);
   const cells = useMemo(() => ({ ...props.cells, ...builtinCells }), [props.cells]);
   const tableFeatures = useMemo(() => ({ ...props.tableFeatures, ...builtinTableFeatures }), [props.tableFeatures]);
@@ -126,7 +153,7 @@ export function FtgProvider(props: FtgProviderProps) {
       apis: props.apis ?? {},
       widgets,
       widgetMeta,
-      dataSources: props.dataSources ?? {},
+      dataSources,
       transforms,
       cells,
       tableFeatures,
@@ -136,7 +163,7 @@ export function FtgProvider(props: FtgProviderProps) {
       permissions: props.permissions,
       navigate: props.navigate ?? ((href: string) => window.location.assign(href)),
     }),
-    [props.ui, locale, t, props.apis, widgets, widgetMeta, props.dataSources, transforms, cells, tableFeatures, props.actions, props.rowDetails, props.navigate, props.access, props.permissions],
+    [props.ui, locale, t, props.apis, widgets, widgetMeta, dataSources, transforms, cells, tableFeatures, props.actions, props.rowDetails, props.navigate, props.access, props.permissions],
   );
 
   return <FtgContext.Provider value={value}>{props.children}</FtgContext.Provider>;
@@ -154,6 +181,6 @@ export function useFtg(): FtgContextValue {
  */
 export function FtgDataSources(props: { dataSources: Record<string, DataSource>; children?: ReactNode }) {
   const parent = useFtg();
-  const value = useMemo<FtgContextValue>(() => ({ ...parent, dataSources: { ...parent.dataSources, ...props.dataSources } }), [parent, props.dataSources]);
+  const value = useMemo<FtgContextValue>(() => ({ ...parent, dataSources: layered(props.dataSources, parent.dataSources) }), [parent, props.dataSources]);
   return <FtgContext.Provider value={value}>{props.children}</FtgContext.Provider>;
 }

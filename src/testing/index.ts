@@ -270,5 +270,5 @@ export function validationErrorBody(conventions: Conventions | undefined, errors
   return body;
 }
 
-export { createSampleApi, sampleRows, shapeTree } from "./sample-api";
+export { createSampleApi, sampleDataSources, sampleRows, shapeTree } from "./sample-api";
 export type { SampleApiOptions } from "./sample-api";

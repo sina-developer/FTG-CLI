@@ -182,8 +182,23 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
     const converted = convert(doc, param.node.schema, false);
     const { example: _example, ...def } = converted.def;
     // A parameter named after a row field filters that field.
-    const field = param.name in item.fields ? param.name : undefined;
-    filters[param.name] = { ...(def as FieldDef), required: false, ...(field ? { field } : {}) };
+    let field = param.name in item.fields ? param.name : undefined;
+    // `<name>Id` beside a reference `<name>` on the rows (or a list of them) filters by that record:
+    // the same pairing a form field gets, so the filter can offer names instead of asking for an ID.
+    let relation: FieldDef["relation"];
+    const base = /Ids?$/.test(param.name) ? param.name.replace(/Ids?$/, "") : undefined;
+    if (base && !field) {
+      const candidates = [base, `${base}s`, base.endsWith("y") ? `${base.slice(0, -1)}ies` : "", `${base}es`].filter(Boolean);
+      for (const candidate of candidates) {
+        const target = item.fields[candidate];
+        const shape = target?.type === "object" ? target.fields : target?.type === "array" && target.items?.type === "object" ? target.items.fields : undefined;
+        if (!shape?.id) continue;
+        relation = { readField: candidate, idKey: "id", ...(shape.name ? { labelKey: "name" } : shape.title ? { labelKey: "title" } : {}), ...(target?.type === "array" ? { many: true } : {}) };
+        field = candidate;
+        break;
+      }
+    }
+    filters[param.name] = { ...(def as FieldDef), required: false, ...(field ? { field } : {}), ...(relation ? { relation } : {}) };
     filterHints[param.name] = {
       ...converted.hints,
       ...(typeof param.node.description === "string" && !converted.hints.description ? { description: param.node.description } : {}),
@@ -193,6 +208,7 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
   // ---- the rest of the entity's endpoints
   const itemPath = all.filter((entry) => entry.path.startsWith(`${path}/{`) && /^\/\{[^}]+\}$/.test(entry.path.slice(path.length)));
   const remover = itemPath.find((entry) => entry.method === "delete");
+  const creator = all.find((entry) => entry.path === path && entry.method === "post" && entry.op.operationId);
   const editable = itemPath.some((entry) => entry.method === "put" || entry.method === "patch");
   // A row edited in a table is saved through PATCH when the API has one (only the changed cells are sent), through PUT otherwise.
   const updater = [itemPath.find((entry) => entry.method === "patch"), itemPath.find((entry) => entry.method === "put")].find((entry) => entry?.op.operationId);
@@ -217,6 +233,7 @@ export function buildList(spec: LoadedSpec, operationId: string, api: string): L
     response: { ...(envelope.name ? { schema: envelope.name } : {}), itemsPath, ...(totalPath ? { totalPath } : {}) },
     rowId,
     ...(remover ? { remove: { operationId: String(remover.op.operationId), path: remover.path } } : {}),
+    ...(creator ? { create: { operationId: String(creator.op.operationId), path: creator.path } } : {}),
     ...(updater ? { update: { operationId: String(updater.op.operationId), method: updater.method === "put" ? ("PUT" as const) : ("PATCH" as const), path: updater.path } } : {}),
   };
 

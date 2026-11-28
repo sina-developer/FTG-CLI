@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { hashText } from "./openapi/load";
 
@@ -70,14 +70,65 @@ export function writesOwnPath(action: Action): boolean {
  */
 export async function commit(items: PlanItem[]): Promise<string[]> {
   const written: string[] = [];
-  for (const item of items) {
-    const target = item.action === "new" ? `${item.path}.new` : item.path;
-    if (!writesOwnPath(item.action) && item.action !== "new") continue;
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, item.content, "utf8");
-    written.push(item.action === "new" ? `${item.rel}.new` : item.rel);
+  const todo = items.filter((item) => writesOwnPath(item.action) || item.action === "new");
+  if (todo.length === 0) return written;
+  // The project root is what is left of a path once its project-relative part is taken off.
+  const first = todo[0] as PlanItem;
+  const projectRoot = first.path.slice(0, first.path.length - first.rel.length);
+  const lock = await takeWriteLock(projectRoot);
+  try {
+    for (const item of todo) {
+      const target = item.action === "new" ? `${item.path}.new` : item.path;
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, item.content, "utf8");
+      written.push(item.action === "new" ? `${item.rel}.new` : item.rel);
+    }
+  } finally {
+    await lock.release();
   }
   return written;
+}
+
+/**
+ * While files are being written the project is briefly inconsistent: a contract file may already
+ * name a field its form does not have yet. A second ftg process that reads at that moment (an
+ * `ftg validate` started beside an `ftg generate`) would report errors that are gone a second
+ * later. The writer leaves a marker; readers wait for it to go.
+ */
+const lockFile = (projectRoot: string) => path.join(projectRoot, "node_modules", ".cache", "ftg", "writing.lock");
+/** A marker older than this is from a run that died; it is ignored. */
+const LOCK_STALE_MS = 30_000;
+
+async function takeWriteLock(projectRoot: string): Promise<{ release: () => Promise<void> }> {
+  const file = lockFile(projectRoot);
+  try {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, `${process.pid}\n`, "utf8");
+  } catch {
+    // A read-only node_modules: write without the marker, as before.
+    return { release: async () => {} };
+  }
+  return { release: () => rm(file, { force: true }).catch(() => {}) };
+}
+
+/**
+ * Waits until no other ftg process is writing into the project. Returns false when one still
+ * was after `timeoutMs`, so the caller can say that what it read may be half-written.
+ */
+export async function waitForWriters(projectRoot: string, timeoutMs = 10_000): Promise<boolean> {
+  const file = lockFile(projectRoot);
+  const started = Date.now();
+  for (;;) {
+    let age: number;
+    try {
+      age = Date.now() - (await stat(file)).mtimeMs;
+    } catch {
+      return true;
+    }
+    if (age > LOCK_STALE_MS) return true;
+    if (Date.now() - started >= timeoutMs) return false;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 /** Renders written paths as a directory tree. */

@@ -10,7 +10,7 @@ import { listPreviewable, openGallery, openPreview } from "./actions/preview";
 import { runSkill } from "./actions/skill";
 import { runValidate } from "./actions/validate";
 import { findProjectRoot, loadConfig } from "./project/config";
-import { openBrowser, previewAvailability } from "./preview/server";
+import { openBrowser, previewAvailability, TAILWIND_MISSING } from "./preview/server";
 import { runAccessWizard } from "./commands/access";
 import { runCreate } from "./commands/create";
 import { tableFeatureMetas } from "../table-features/metas";
@@ -364,10 +364,11 @@ const preview = defineCommand({
         const { handle, widgets, projectWidgets } = await openGallery({ cwd: projectRoot, port, quiet: args.json });
         const canOpen = args.open && previewAvailability(projectRoot).browser;
         if (args.json) {
-          process.stdout.write(`${JSON.stringify({ ok: true, command: "preview", url: handle.url, kind: "inputs", widgets, projectWidgets, stylesheet: handle.css ?? null, opened: canOpen }, null, 2)}\n`);
+          process.stdout.write(`${JSON.stringify({ ok: true, command: "preview", url: handle.url, kind: "inputs", widgets, projectWidgets, stylesheet: handle.css ?? null, tailwind: handle.tailwind, warnings: handle.tailwind === "none" ? [{ code: "PREVIEW_UNSTYLED", ...TAILWIND_MISSING }] : [], opened: canOpen }, null, 2)}\n`);
         } else {
           console.log(`\n${styleText("bold", "ftg preview · input types")}\n  ${styleText("cyan", handle.url)}\n`);
           console.log(handle.css ? `  Styles: ${handle.css}` : "  No global stylesheet was found; the page uses plain Tailwind without your theme.");
+          if (handle.tailwind === "none") console.log(`  ${styleText("yellow", TAILWIND_MISSING.message)}\n  Fix: ${TAILWIND_MISSING.fix}`);
           console.log(`  ${widgets.length} input types, drawn with your components. Type into them to see what each would send.`);
           if (projectWidgets.length > 0) console.log(`  Your own widgets (${projectWidgets.join(", ")}) need your app: render <FtgGallery /> inside your <FtgProvider> to see them too.`);
           console.log("  Press Ctrl+C to stop.\n");
@@ -399,10 +400,11 @@ const preview = defineCommand({
       const { handle, target } = await openPreview({ cwd: projectRoot, feature, port, quiet: args.json });
       const canOpen = args.open && previewAvailability(projectRoot).browser;
       if (args.json) {
-        process.stdout.write(`${JSON.stringify({ ok: true, command: "preview", url: handle.url, feature: target.feature, kind: target.kind, operation: target.operation, file: target.file, stylesheet: handle.css ?? null, opened: canOpen }, null, 2)}\n`);
+        process.stdout.write(`${JSON.stringify({ ok: true, command: "preview", url: handle.url, feature: target.feature, kind: target.kind, operation: target.operation, file: target.file, stylesheet: handle.css ?? null, tailwind: handle.tailwind, warnings: handle.tailwind === "none" ? [{ code: "PREVIEW_UNSTYLED", ...TAILWIND_MISSING }] : [], opened: canOpen }, null, 2)}\n`);
       } else {
         console.log(`\n${styleText("bold", `ftg preview · ${target.feature}`)}\n  ${styleText("cyan", handle.url)}\n`);
         console.log(handle.css ? `  Styles: ${handle.css}` : "  No global stylesheet was found; the page uses plain Tailwind without your theme.");
+        if (handle.tailwind === "none") console.log(`  ${styleText("yellow", TAILWIND_MISSING.message)}\n  Fix: ${TAILWIND_MISSING.fix}`);
         console.log(`  Editing ${target.file} updates the page. The backend is a stand-in: nothing is sent anywhere.`);
         console.log("  Press Ctrl+C to stop.\n");
       }

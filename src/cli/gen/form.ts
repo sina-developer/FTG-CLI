@@ -33,6 +33,13 @@ export type FormView = {
 };
 
 /** The values of an enum, or of a list of one. */
+/**
+ * The data source that offers the records a field points at. One rule for every field and filter:
+ * the name without its `Id` or `Ids`, then `.options`. `categoryId` and `categoryIds` both load
+ * `category.options`, so one loader per entity serves every form and table that needs it.
+ */
+export const dataSourceName = (field: string): string => `${field.replace(/Ids?$/, "")}.options`;
+
 const enumValues = (field: FieldDef): string[] | undefined => (field.type === "enum" ? field.values : field.type === "array" && field.items?.type === "enum" ? field.items.values : undefined);
 
 const QUANTITY = /^(quantity|qty|count|units|hours)$/i;
@@ -60,7 +67,7 @@ export function lineColumns(resource: string, name: string, fields: Record<strin
         return { value, label: { key: choiceKey, default: humanize(value) } };
       });
     }
-    if (field.relation) column.dataSource = `${field.relation.readField}.options`;
+    if (field.relation) column.dataSource = dataSourceName(sub);
     const options = widget.options?.(sub, field);
     if (options) column.options = options;
     return column;
@@ -110,7 +117,7 @@ export function buildFormView(ir: ResourceIR, operationId: string, preset: Layou
       });
     }
     // Options of a relation come from a data source the project registers by this name.
-    if (field.relation) view.dataSource = `${field.relation.readField}.options`;
+    if (field.relation) view.dataSource = dataSourceName(name);
     // A list of objects is described field by field, whether it is drawn as a grid or as cards.
     if (field.type === "array" && field.items?.type === "object" && (widget.name === "line-items" || widget.name === "repeater")) {
       view.columns = lineColumns(

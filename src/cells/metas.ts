@@ -100,6 +100,15 @@ export const cellMetas: CellMeta[] = [
     align: "start",
     sketch: "example.com ↗",
   },
+  {
+    name: "list",
+    since: "0.11.0",
+    description: "A list of values or of references (tags, roles): their names side by side. `options.label` names the key of a reference to show (`name` when not set).",
+    match: (field) => (field.type === "array" && field.items?.type !== "object" ? 20 : 0),
+    width: 220,
+    align: "start",
+    sketch: "( One ) ( Two )",
+  },
 ];
 
 export const cellMetaByName: Record<string, CellMeta> = Object.fromEntries(cellMetas.map((meta) => [meta.name, meta]));

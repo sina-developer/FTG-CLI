@@ -2,9 +2,38 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
-## Unreleased
+## 0.11.0
 
-shadcn/ui on Base UI, and the table components installed when asked.
+What a first real project ran into (a blog: posts with a category, an author and tags, in a new Next.js 16 app), and shadcn/ui on Base UI.
+
+Choices from the API:
+
+- **Data sources are generated.** For a field or filter that points at another record, ftg looks for that record's list endpoint in the spec (`category.options` → `GET /categories`) and writes how to load its choices: `entities/<entity>/api/<name>.options.gen.ts` per source, and one list of them all, `src/ftg/options.gen.ts`, for the provider's new `options` prop. Requests go through the project's own API client. A data source of the same name in `dataSources` replaces a generated one. `examples/blog-api.yaml` shows it.
+- **One rule for the names:** the field without its `Id` or `Ids`, then `.options`. A list of IDs used to be named after the read field (`roles.options`); it is now `role.options`, the same source a single `roleId` uses. Forms already generated keep the names they have.
+- **What is left is said once.** Sources with no list endpoint are named in one warning with the lines to paste (`DATA_SOURCES_TO_REGISTER`), and `ftg validate` no longer warns about the generated ones.
+
+Tables:
+
+- **A filter by another record is a dropdown.** A `<name>Id` query parameter beside a reference `<name>` on the rows (or a list of them) is a select backed by `<name>.options`, in place of a text box for an ID. `FilterView` gains `dataSource`.
+- **A `list` cell** for lists of references (`tags`) and of plain values: the names side by side, in the tooltip and in the CSV export. Such lists got no column before.
+- **A `create` feature:** a "New" button, on by default when the list's path has a `POST`. It goes to `options.to` (`/posts/new`) through `navigate`, and is not drawn for a user without permission for that endpoint. `QueryDef` gains `create`.
+- **Hiding a column no longer fails the generated table test.** The test reads the columns from the table file when it runs; what it checks about one column is skipped once that column is hidden.
+
+Forms:
+
+- **Format before length when an input is picked.** `coverImageUrl` (`format: uri`, `maxLength: 500`) gets `url`, not `textarea`; only plain text becomes a text area for being long.
+- **An edit form loads its record once.** It was fetched twice per mount in development (React runs effects twice there) and again whenever the provider was given a new `apis` object.
+
+Setup:
+
+- **Installable from git.** `prepare` builds the package, so `npm i github:sina-developer/FTG-CLI` gives a working install. The README has an Install section.
+- **One answer for Tailwind,** and `ftg init` gives it itself: it adds `@import "ftg/styles.css";` to the global stylesheet after `@import "tailwindcss";`. The `@source` instruction is gone.
+- **Next.js.** A README section with the page patterns, including what `cacheComponents` (the default of new Next.js 16 apps) needs: `params` read under `<Suspense>`, no `export const dynamic` in route handlers. `ftg init` reads `next.config` and says which applies.
+- **`ftg preview` without a PostCSS config.** When the project does not run Tailwind through PostCSS, the preview loads `@tailwindcss/vite` or `@tailwindcss/postcss` from the project by itself; with neither it opens unstyled and says what to install (`PREVIEW_UNSTYLED`). The result has `tailwind`.
+- **A Vitest config for the generated tests.** A project with Vitest and no config gets a minimal `vitest.config.mts`, once: `jsdom`, JSX compiled whatever tsconfig says, the `@/…` aliases.
+- **`ftg validate` waits for a command that is writing.** Run beside `ftg generate`, it could read a contract that already had a new field and a form that did not yet, and report errors that were gone a second later. This is the likely cause of the one-off `FIELD_MISSING` report; it could not be reproduced, and nothing else in how files are read can go stale.
+
+shadcn/ui on Base UI, and the table components installed when asked:
 
 - `ftg init` works in projects whose shadcn/ui components are built on Base UI, which `npx shadcn@latest init` now picks by default (`"style": "base-nova"`). The base is read from the style in `components.json` (`base-…` or `radix-…`), else from the imports of the component files, else from the dependencies; older styles (`new-york`, `default`) are Radix.
 - For Base UI, `ftg.ui.ts` wraps the components whose API differs with adapters from the new entry `ftg/base-ui`: `Select` and `SelectItem` (`null` ↔ `""`, item labels for the trigger), `RadioGroup` (string values), `Checkbox` (`indeterminate`), `DropdownMenuTrigger` (`asChild` → `render`), `DropdownMenuItem` and `DropdownMenuCheckboxItem` (`onSelect` → `onClick`), `DropdownMenuLabel` (wrapped in a `DropdownMenuGroup`). Everything else is listed as it is, and the project's own components still draw everything.

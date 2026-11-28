@@ -158,6 +158,8 @@ export function buildTableTest(ir: ListIR, view: TableView, runner: TestRunner):
   push(`/** The rows of data on screen (not the loading or empty rows, group headings or details). */`);
   push(`const dataRows = () => screen.getAllByRole("row").filter((row) => row.closest("tbody") && row.getAttribute("data-state") !== "group" && within(row).queryAllByRole("cell").length > 1);`);
   push(`const columnHeader = (name: string) => document.querySelector(\`thead [data-ftg-column="\${name}"]\`) as HTMLElement;`);
+  push(`/** Whether the table file still shows this column. What a test checks about one column is skipped once that column is hidden. */`);
+  push(`const isShown = (name: string) => table.columns.some((column) => column.name === name && !column.hidden);`);
   push(`/** The query string of the latest list request. */`);
   push(`const lastQuery = () => new URLSearchParams(requests.filter((entry) => !/^(DELETE|PUT|PATCH) /.test(entry)).at(-1));`);
   push();
@@ -166,10 +168,11 @@ export function buildTableTest(ir: ListIR, view: TableView, runner: TestRunner):
   push(`  it("shows a column per field and the rows the API returns", async () => {`);
   push(`    mount();`);
   push(`    await waitFor(() => expect(dataRows()).toHaveLength(shown));`);
-  for (const column of visible) {
-    push(`    expect(columnHeader(${JSON.stringify(column.name)}).textContent).toMatch(/^${escapeRegExp(column.header.default)}/);`);
-  }
-  if (textColumn) push(`    expect(dataRows()[0]?.textContent).toContain(rows[0]?.${textColumn.name});`);
+  push(`    // Read from the table file, so hiding, adding or renaming a column there does not fail this test.`);
+  push(`    const visible = table.columns.filter((column) => !column.hidden);`);
+  push(`    expect(visible.length).toBeGreaterThan(0);`);
+  push(`    for (const column of visible) expect(columnHeader(column.name).textContent).toContain(column.header.default);`);
+  if (textColumn) push(`    if (isShown(${JSON.stringify(textColumn.name)})) expect(dataRows()[0]?.textContent).toContain(rows[0]?.${textColumn.name});`);
   push(`  });`);
 
   if (pages) {
@@ -192,7 +195,7 @@ export function buildTableTest(ir: ListIR, view: TableView, runner: TestRunner):
   if (sortable && query.sort) {
     const value = sortable.values?.asc ?? sortable.values?.desc;
     push();
-    push(`  it("sorts through the API", async () => {`);
+    push(`  (isShown(${JSON.stringify(sortable.column.name)}) ? it : it.skip)("sorts through the API", async () => {`);
     push(`    const user = mount();`);
     push(`    await waitFor(() => expect(dataRows()).toHaveLength(shown));`);
     push(`    await user.click(within(columnHeader(${JSON.stringify(sortable.column.name)})).getByRole("button", { name: /^${escapeRegExp(sortable.column.header.default)}/ }));`);

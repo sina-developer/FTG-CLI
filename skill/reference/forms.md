@@ -98,7 +98,8 @@ The generator picks one per field from its type, format, name and what it is a l
 - Widget options go in the field view: `{ name: "card", widget: "masked", options: { mask: "####-####" }, … }`.
 - A widget only holds the kinds of field it is made for. After changing one, run `ftg validate --json`: `WIDGET_TYPE_MISMATCH` (its `fix` lists widgets that fit) and `WIDGET_OPTION_MISSING` are errors.
 - To change what the generator picks everywhere, set `defaultWidgets` in `ftg.config.ts` (`{ date: "jalali-date" }`) and generate; do not edit every form.
-- `multi-select`, `transfer-list`, `tree-select` and `select` on a relation need their data source registered ([wiring.md](wiring.md)); `tree-select` options carry `parent`.
+- `multi-select`, `transfer-list`, `tree-select` and `select` on a relation need their data source ([wiring.md](wiring.md)): generated when the spec lists those records, registered by hand otherwise. Its name is the field without `Id`/`Ids` plus `.options`. `tree-select` options carry `parent`.
+- A long text with a format (`format: uri`, `maxLength: 500`) keeps the input of its format; only plain text over 255 characters becomes a `textarea`.
 - `dependsOn: ["countryId"]` on a field reloads its data source when that field changes (the loader gets `values`) and clears a choice that is no longer offered. The generator writes it from `x-depends-on` in the spec.
 - `repeater` takes the same `columns` as `line-items`: to turn a grid into cards, change only `widget`.
 

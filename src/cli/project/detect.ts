@@ -146,3 +146,10 @@ function looksLikeOpenApi(file: string): boolean {
     return false;
   }
 }
+
+/** The stylesheet that sets up Tailwind and the theme: shadcn records it, otherwise the usual places. */
+export function findGlobalCss(projectRoot: string): string | undefined {
+  const recorded = (readJsonc(path.join(projectRoot, "components.json"))?.tailwind as { css?: string } | undefined)?.css;
+  const candidates = [recorded, "src/app/globals.css", "app/globals.css", "src/index.css", "src/styles/globals.css", "src/globals.css", "src/styles.css", "styles/globals.css", "src/app.css"];
+  return candidates.find((candidate): candidate is string => Boolean(candidate) && existsSync(path.join(projectRoot, candidate as string)));
+}

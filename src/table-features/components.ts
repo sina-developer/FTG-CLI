@@ -12,6 +12,7 @@ import { Feature as GroupingFeature } from "./grouping/feature";
 import { Feature as TreeFeature } from "./tree/feature";
 import { Feature as BatchEditFeature } from "./batch-edit/feature";
 import { Feature as PivotFeature } from "./pivot/feature";
+import { Feature as CreateFeature } from "./create/feature";
 import type { TableFeatureComponent } from "./types";
 
 export const builtinTableFeatures: Record<string, TableFeatureComponent> = {
@@ -28,4 +29,5 @@ export const builtinTableFeatures: Record<string, TableFeatureComponent> = {
   tree: TreeFeature,
   "batch-edit": BatchEditFeature,
   pivot: PivotFeature,
+  create: CreateFeature,
 };

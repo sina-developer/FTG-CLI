@@ -10,7 +10,7 @@ import type { LoadedSpec } from "../openapi/load";
 import { CliError } from "../util/output";
 import { camel, humanize, kebab, pascal } from "../util/paths";
 import { printTs, raw } from "../util/print-ts";
-import { buildFormView } from "./form";
+import { buildFormView, dataSourceName } from "./form";
 import { layoutPresets } from "./layouts";
 
 /** How many columns a generated table shows before the rest start hidden. */
@@ -166,11 +166,29 @@ export function buildTableView(ir: ListIR, feature: string, featureNames: string
   const edited = chosen("row-edit") || chosen("batch-edit");
 
   const columns: ColumnView[] = [];
+  /** The field that holds the rows under a row, when the list is a tree. */
+  const treeSource = detectTree(ir.model, ir.query.rowId);
+  const nested = treeSource && "children" in treeSource ? treeSource.children : undefined;
   for (const [name, field] of Object.entries(ir.model.fields)) {
-    if (field.type === "array") continue;
     const title = ir.hints[name]?.title ?? humanize(name);
     const column: ColumnView = { name, cell: "text", header: say(`${entity}.field.${name}`, title) };
-    if (field.type === "object") {
+    if (field.type === "array") {
+      const items = field.items;
+      if (items?.type === "object") {
+        // A list of references (tags, roles) shows their names. A list of anything else (the lines of an invoice) is not a column.
+        const label = ["name", "title", "label", "code"].find((key) => items.fields?.[key]);
+        // Nor is the list a tree is built from: rows under a row, not names to show.
+        if (!label || !items.fields?.id || name === nested || Object.keys(items.fields).length > 6) continue;
+        column.cell = "list";
+        column.options = { label };
+      } else if (items && ["string", "integer", "number", "enum"].includes(items.type)) {
+        column.cell = "list";
+        if (items.type === "enum" && items.values) {
+          column.choices = items.values.map((value) => ({ value, label: say(`${entity}.enum.${name}.${value}`, ir.hints[name]?.enumLabels?.[value] ?? humanize(value)) }));
+        }
+      } else continue;
+      column.width = cellMetaByName.list?.width;
+    } else if (field.type === "object") {
       // A reference to another entity shows its name; an object with nothing to show is skipped.
       const label = ["name", "title", "label", "code"].find((key) => field.fields?.[key]);
       if (!label) continue;
@@ -200,6 +218,11 @@ export function buildTableView(ir: ListIR, feature: string, featureNames: string
       control: field.type === "enum" ? "select" : field.type === "boolean" ? "boolean" : field.type === "date" || field.type === "datetime" ? "date" : field.type === "integer" || field.type === "number" ? "number" : "text",
       label: say(`${entity}.filter.${param}`, title),
     };
+    if (field.relation) {
+      // A filter by another record offers that record's names, from the data source a form field of the same name uses.
+      filter.control = "select";
+      filter.dataSource = dataSourceName(param);
+    }
     if (field.type === "enum" && field.values) {
       // The same enum as a row field shares that field's labels.
       const shared = field.field && target?.type === "enum";
@@ -262,6 +285,8 @@ export function buildTableView(ir: ListIR, feature: string, featureNames: string
   const tree = chosen("tree") ? detectTree(ir.model, ir.query.rowId) : undefined;
   const optionsFor = (name: string): Record<string, unknown> | undefined => {
     if (name === "virtual-scroll") return { height: 560 };
+    // Where the form for a new record is. The same shape as the Edit action's page.
+    if (name === "create") return { to: `${ir.path}/new` };
     // Where the children are, and how many levels are open at the start.
     if (name === "tree" && tree) return { ...tree, expand: 1 };
     // A parent row usually already holds the sum of its children.

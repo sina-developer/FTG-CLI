@@ -1,3 +1,4 @@
+import { listLabels } from "../../table/cells";
 import type { ColumnView } from "../../core/table-types";
 import type { TableFeatureProps, TableRow, TableRuntime } from "../types";
 
@@ -16,6 +17,8 @@ function exportValue(runtime: TableRuntime, row: TableRow, column: ColumnView): 
   if (!runtime.canSeeCell(row, column)) return "";
   const value = read(row, column);
   if (value === null || value === undefined) return "";
+  // A list leaves as the names on screen, not as JSON.
+  if (Array.isArray(value)) return listLabels(value, column, runtime.t).join(", ");
   const choice = column.choices?.find((entry) => entry.value === String(value));
   if (choice) return runtime.t(choice.label);
   if (typeof value === "boolean") return runtime.t(value ? "ftg.table.yes" : "ftg.table.no");

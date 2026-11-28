@@ -140,7 +140,7 @@ describe("which input a field gets", () => {
     expect(views.topics?.choices).toHaveLength(7);
     // A list of IDs is paired with the list of references it is read as.
     expect(operation.write.fields.speakerIds?.relation).toEqual({ readField: "speakers", idKey: "id", labelKey: "name", many: true });
-    expect(views.speakerIds?.dataSource).toBe("speakers.options");
+    expect(views.speakerIds?.dataSource).toBe("speaker.options");
     // `x-depends-on`: the city's choices follow the country.
     expect(views.cityId?.dependsOn).toEqual(["countryId"]);
     expect(views.countryId?.dependsOn).toBeUndefined();
@@ -186,7 +186,7 @@ describe("the tests generated for a form with these inputs", () => {
     expect(test.content).toMatch(/const input = \{[\s\S]*?depositPercent: 0\.25,[\s\S]*?const expectedBody = \{[\s\S]*?depositPercent: 0\.0025,/);
     expect(test.content).toContain('speakerIds: [1],');
     expect(test.content).toContain('labels: { sample: "Sample" },');
-    expect(test.content).toContain('"speakers.options": async () => [{ value: "1", label: "Option 1" }],');
+    expect(test.content).toContain('"speaker.options": async () => [{ value: "1", label: "Option 1" }],');
   });
 
   it("pass when run: every input can be filled, and sends what the API expects", async () => {

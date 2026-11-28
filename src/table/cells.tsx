@@ -106,5 +106,54 @@ function link({ value }: CellProps) {
   );
 }
 
+const LABEL_KEYS = ["name", "title", "label", "code"];
+
+/** The texts of a list value: the label of each reference, the translated label of each choice, or the value itself. */
+export function listLabels(value: unknown, column: ColumnView, t: Translate): string[] {
+  if (!Array.isArray(value)) return [];
+  const key = typeof column.options?.label === "string" ? column.options.label : undefined;
+  const labels: string[] = [];
+  for (const entry of value) {
+    if (isEmpty(entry)) continue;
+    if (typeof entry === "object") {
+      const record = entry as Record<string, unknown>;
+      const shown = record[key ?? LABEL_KEYS.find((candidate) => !isEmpty(record[candidate])) ?? "id"];
+      if (!isEmpty(shown)) labels.push(String(shown));
+      continue;
+    }
+    const choice = column.choices?.find((candidate) => candidate.value === String(entry));
+    labels.push(choice ? t(choice.label) : String(entry));
+  }
+  return labels;
+}
+
+/** How many of a list are shown before the rest is counted. The full list is in the tooltip. */
+const LIST_SHOWN = 3;
+
+function list({ value, column, ui, t }: CellProps) {
+  const labels = listLabels(value, column, t);
+  if (labels.length === 0) return EMPTY;
+  const Badge = ui.Badge;
+  const all = labels.join(", ");
+  if (!Badge) {
+    return (
+      <span className="block truncate" title={all}>
+        {all}
+      </span>
+    );
+  }
+  const rest = labels.length - LIST_SHOWN;
+  return (
+    <span className="flex items-center gap-1 overflow-hidden" title={all} data-ftg-list={labels.length}>
+      {labels.slice(0, LIST_SHOWN).map((label, index) => (
+        <Badge key={`${index}:${label}`} variant="secondary" className="shrink-0">
+          {label}
+        </Badge>
+      ))}
+      {rest > 0 ? <span className="shrink-0 text-xs text-muted-foreground">{`+${rest}`}</span> : null}
+    </span>
+  );
+}
+
 /** One entry per cell meta in `src/cells/metas.ts`. Text is always escaped; no cell renders HTML. */
-export const builtinCells: Record<string, CellComponent> = { text, number, money, date, datetime, badge, boolean, email, link };
+export const builtinCells: Record<string, CellComponent> = { text, number, money, date, datetime, badge, boolean, email, link, list };

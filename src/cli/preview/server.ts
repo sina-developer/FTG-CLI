@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PACKAGE_NAME } from "../../core/version";
 import type { LoadedConfig } from "../project/config";
-import { readJsonc } from "../project/detect";
+import { findGlobalCss } from "../project/detect";
 import { tsAliases } from "../project/layout";
 import { CliError } from "../util/output";
 import { relativePosix } from "../util/paths";
@@ -32,6 +32,72 @@ function resolveFromProject(projectRoot: string, name: string): string | undefin
   }
 }
 
+/** The entry file of a package installed in the project, found by walking up, whatever its `exports` allow `require` to see. */
+function packageEntry(projectRoot: string, name: string): string | undefined {
+  let dir = path.resolve(projectRoot);
+  for (;;) {
+    const folder = path.join(dir, "node_modules", name);
+    const manifest = path.join(folder, "package.json");
+    if (existsSync(manifest)) {
+      try {
+        const pkg = JSON.parse(readFileSync(manifest, "utf8")) as { exports?: unknown; module?: string; main?: string };
+        const dot = pkg.exports && typeof pkg.exports === "object" ? ((pkg.exports as Record<string, unknown>)["."] ?? pkg.exports) : pkg.exports;
+        const pick = (entry: unknown): string | undefined => {
+          if (typeof entry === "string") return entry;
+          if (!entry || typeof entry !== "object") return undefined;
+          const conditions = entry as Record<string, unknown>;
+          return pick(conditions.import) ?? pick(conditions.default) ?? pick(conditions.require);
+        };
+        const relative = pick(dot) ?? pkg.module ?? pkg.main ?? "index.js";
+        const file = path.join(folder, relative);
+        return existsSync(file) ? file : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/**
+ * How the preview page gets its Tailwind classes built in a project without a Vite config
+ * (Next.js). `postcss-config`: the project's PostCSS config runs Tailwind and Vite reads it by
+ * itself. Otherwise the preview loads Tailwind's own plugin from the project, for Vite or for
+ * PostCSS, without a config file. `none`: neither is installed, so the page would be unstyled.
+ */
+export type TailwindSetup = "vite-config" | "postcss-config" | "vite-plugin" | "postcss-plugin" | "none";
+
+const POSTCSS_CONFIGS = ["postcss.config.mjs", "postcss.config.js", "postcss.config.cjs", "postcss.config.ts", "postcss.config.mts", "postcss.config.json", ".postcssrc", ".postcssrc.json", ".postcssrc.js", ".postcssrc.cjs"];
+
+export async function tailwindFor(projectRoot: string): Promise<{ setup: TailwindSetup; plugins?: unknown[]; postcss?: { plugins: unknown[] } }> {
+  const config = POSTCSS_CONFIGS.map((name) => path.join(projectRoot, name)).find((file) => existsSync(file));
+  if (config && /tailwindcss/.test(readFileSync(config, "utf8"))) return { setup: "postcss-config" };
+  const load = async (name: string): Promise<(() => unknown) | undefined> => {
+    const entry = packageEntry(projectRoot, name);
+    if (!entry) return undefined;
+    try {
+      const loaded = (await import(pathToFileURL(entry).href)) as { default?: unknown };
+      const factory = typeof loaded.default === "function" ? loaded.default : (loaded.default as { default?: unknown } | undefined)?.default;
+      return typeof factory === "function" ? (factory as () => unknown) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const forVite = await load("@tailwindcss/vite");
+  if (forVite) return { setup: "vite-plugin", plugins: [forVite()].flat() };
+  const forPostcss = await load("@tailwindcss/postcss");
+  if (forPostcss) return { setup: "postcss-plugin", postcss: { plugins: [forPostcss()] } };
+  return { setup: "none" };
+}
+
+/** What to tell the user when the preview page would come up without styles. */
+export const TAILWIND_MISSING = {
+  message: "The page will be unstyled: this project builds Tailwind with a tool the preview cannot run (it has no PostCSS config with Tailwind, and neither @tailwindcss/postcss nor @tailwindcss/vite is installed).",
+  fix: "npm i -D @tailwindcss/postcss   (the preview loads it by itself; the app's own setup stays as it is)",
+};
+
 export type PreviewAvailability = { server: boolean; browser: boolean; reason?: string; fix?: string };
 
 /**
@@ -54,12 +120,7 @@ export function previewAvailability(projectRoot: string, env: NodeJS.ProcessEnv 
   return remote ? { server: true, browser: false, reason: "No desktop browser here (SSH session, CI or no display)." } : { server: true, browser: true };
 }
 
-/** The stylesheet that sets up Tailwind and the theme: shadcn records it, otherwise the usual places. */
-export function findGlobalCss(projectRoot: string): string | undefined {
-  const recorded = (readJsonc(path.join(projectRoot, "components.json"))?.tailwind as { css?: string } | undefined)?.css;
-  const candidates = [recorded, "src/app/globals.css", "app/globals.css", "src/index.css", "src/styles/globals.css", "src/globals.css", "src/styles.css", "styles/globals.css", "src/app.css"];
-  return candidates.find((candidate): candidate is string => Boolean(candidate) && existsSync(path.join(projectRoot, candidate as string)));
-}
+export { findGlobalCss } from "../project/detect";
 
 export function openBrowser(url: string): void {
   const command = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
@@ -75,6 +136,8 @@ export type PreviewHandle = {
   url: string;
   /** The stylesheet used, relative to the project, or undefined when none was found. */
   css?: string;
+  /** How Tailwind is built for the page. `none` means the page is unstyled. */
+  tailwind: TailwindSetup;
   /** Shows another form (or another layout of the same one) on the open page. */
   update: (source: PreviewSource) => void;
   close: () => Promise<void>;
@@ -136,6 +199,8 @@ export async function startPreview(loaded: LoadedConfig, initial: PreviewSource,
   };
 
   const hasConfig = ["ts", "mts", "js", "mjs", "cjs", "cts"].some((ext) => existsSync(path.join(projectRoot, `vite.config.${ext}`)));
+  // A project without a Vite config (Next.js) may build Tailwind through PostCSS, or through its bundler alone.
+  const tailwind = hasConfig ? { setup: "vite-config" as const } : await tailwindFor(projectRoot);
   const server = await vite.createServer({
     root: projectRoot,
     // The project's own config brings its plugins (Tailwind, React) and aliases. A project
@@ -147,12 +212,14 @@ export async function startPreview(loaded: LoadedConfig, initial: PreviewSource,
           resolve: { alias: tsAliases(projectRoot).map((alias) => ({ find: alias.prefix, replacement: alias.dir })) },
           // Compile JSX for the browser whatever tsconfig says (Next.js sets `jsx: preserve`).
           ...(vite.rolldownVersion ? { oxc: { jsx: { runtime: "automatic" } } } : { esbuild: { jsx: "automatic" } }),
+          ...("postcss" in tailwind && tailwind.postcss ? { css: { postcss: tailwind.postcss } } : {}),
         }),
     server: { port: options.port ?? 4400, strictPort: false, host: "127.0.0.1", open: false },
     clearScreen: false,
     logLevel: options.quiet ? "silent" : "warn",
     optimizeDeps: { include: ["react", "react-dom/client"] },
     plugins: [
+      ...("plugins" in tailwind && tailwind.plugins ? tailwind.plugins : []),
       {
         name: "ftg-preview",
         resolveId(id: string) {
@@ -184,6 +251,7 @@ export async function startPreview(loaded: LoadedConfig, initial: PreviewSource,
   return {
     url: `${local.replace(/\/$/, "")}${PREVIEW.page}`,
     ...(css ? { css } : {}),
+    tailwind: tailwind.setup,
     update(next) {
       source = next;
       // The page app differs between a form and a table, so both modules are refreshed.

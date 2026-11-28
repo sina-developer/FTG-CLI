@@ -4,7 +4,7 @@ import { fieldDecision, recordCapabilities, surfaceAllowed, type FieldDecision }
 import { initialValues } from "../core/form-values";
 import type { FieldDef, FormDef, SectionView } from "../core/types";
 import { SCHEMA_FORMAT } from "../core/version";
-import { useFtg } from "./context";
+import { useFtg, type ApiResponse } from "./context";
 import { FtgField } from "./FtgField";
 import { useGuard } from "./guard";
 import { buildPath, buildPayload, defaultValidationErrors, FtgSubmitError, mapServerErrors } from "./submit";
@@ -55,13 +55,29 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
   const [loaded, setLoaded] = useState<Values | undefined>(undefined);
   const [loadFailed, setLoadFailed] = useState(false);
   const needsLoad = !initial && operation.kind !== "create" && Boolean(operation.readOperation && params && api);
-  const paramsKey = JSON.stringify(params ?? {});
+  const readPath = needsLoad && operation.readOperation ? buildPath(operation.readOperation.path, params) : undefined;
+  // Read through a ref: a provider that re-renders with a new `apis` object must not load the record again.
+  const client = useRef(api);
+  client.current = api;
+  /** The request for the record that is on its way, so it is made once however often the effect runs. */
+  const loading = useRef<{ path: string; response: Promise<ApiResponse> } | undefined>(undefined);
   useEffect(() => {
-    if (!needsLoad || !operation.readOperation || !api) return;
+    const current = client.current;
+    if (!readPath || !current) return;
     let cancelled = false;
     setLoadFailed(false);
-    api
-      .request({ method: "GET", path: buildPath(operation.readOperation.path, params) })
+    // React runs an effect twice in development: the second run joins the first one's request.
+    let response = loading.current?.path === readPath ? loading.current.response : undefined;
+    if (!response) {
+      const started = current.request({ method: "GET", path: readPath });
+      loading.current = { path: readPath, response: started };
+      const done = () => {
+        if (loading.current?.response === started) loading.current = undefined;
+      };
+      started.then(done, done);
+      response = started;
+    }
+    response
       .then((response) => {
         if (cancelled) return;
         if (response.status >= 200 && response.status < 300) setLoaded(response.data as Values);
@@ -72,7 +88,7 @@ export function FtgForm({ form, initial, params, onSubmit, onSuccess, onCancel, 
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needsLoad, paramsKey, api]);
+  }, [readPath, Boolean(api)]);
 
   const record = initial ?? loaded;
   const defaults = useMemo<Values>(() => {

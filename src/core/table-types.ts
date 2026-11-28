@@ -38,11 +38,13 @@ export type QueryDef = {
   rowId: string;
   /** DELETE endpoint of the same entity, when the spec has one. */
   remove?: { operationId: string; path: string };
+  /** POST endpoint of the same list, when the spec has one. What the "New" button (the `create` feature) leads to a form of. */
+  create?: { operationId: string; path: string };
   /** The endpoint that saves one row: PATCH when the spec has one, PUT otherwise. What editing rows in a table saves through. */
   update?: { operationId: string; method: "PUT" | "PATCH"; path: string };
 };
 
-export type QueryOverrides = Partial<Pick<QueryDef, "pagination" | "sort" | "search" | "response" | "rowId" | "remove" | "update">> & {
+export type QueryOverrides = Partial<Pick<QueryDef, "pagination" | "sort" | "search" | "response" | "rowId" | "remove" | "update" | "create">> & {
   filters?: Record<string, Partial<FieldDef & { field?: string }>>;
 };
 
@@ -83,6 +85,11 @@ export type FilterView = {
   control: "text" | "select" | "boolean" | "number" | "date";
   label: Message;
   choices?: { value: string; label: Message }[];
+  /**
+   * For a `select` whose choices are records of another entity (a `categoryId` filter): the
+   * named option loader from the provider's data sources, the same one a form field of that name uses.
+   */
+  dataSource?: string;
 };
 
 export type RowAction = {

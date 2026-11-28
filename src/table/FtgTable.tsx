@@ -103,7 +103,9 @@ function applyAccess(table: TableDef, guard: Guard): TableDef {
       (feature) =>
         allows(access.actions?.[feature.name]?.use, can) &&
         // Editing in place saves through the update endpoint: no permission for it, no pencil.
-        (feature.name !== "row-edit" || !table.edit || surfaceAllowed(access, table.edit.operation.id, can)),
+        (feature.name !== "row-edit" || !table.edit || surfaceAllowed(access, table.edit.operation.id, can)) &&
+        // The New button leads to the create form: no permission for that endpoint, no button.
+        (feature.name !== "create" || !table.query.create || surfaceAllowed(access, table.query.create.operationId, can)),
     ),
   };
 }
@@ -769,6 +771,7 @@ function TableView({ table, params, className, state, setState, access, can }: G
     selectedRows,
     clearSelection: () => setSelection({}),
     runAction,
+    open: (to, row) => navigate(rowPath(to, row ?? {}, query.rowId, params)),
     canSeeCell: (row, column) => cellAllowed(access, fieldOf(column), row),
     pivot: pivotFeature
       ? {

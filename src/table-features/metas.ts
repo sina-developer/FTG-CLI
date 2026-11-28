@@ -20,6 +20,7 @@ import { meta as totalsMeta } from "./totals/meta";
 import { meta as rowEditMeta } from "./row-edit/meta";
 import { meta as batchEditMeta } from "./batch-edit/meta";
 import { meta as pivotMeta } from "./pivot/meta";
+import { meta as createMeta } from "./create/meta";
 import type { TableFeatureMeta } from "./types";
 
 /** The order here is the order of the CLI's feature picker and the default drawing order. */
@@ -45,6 +46,7 @@ export const tableFeatureMetas: TableFeatureMeta[] = [
   paginationMeta,
   rowCountMeta,
   totalsMeta,
+  createMeta,
 ];
 
 export const tableFeatureMetaByName: Record<string, TableFeatureMeta> = Object.fromEntries(

@@ -65,7 +65,8 @@ describe("the skill the package ships", () => {
   });
 
   it("only tells an assistant to use commands and flags the CLI really has", () => {
-    const cliSource = read(repoRoot, "src/cli/index.ts");
+    // Line endings follow the checkout (CRLF on Windows with autocrlf); the patterns below are written for LF.
+    const cliSource = read(repoRoot, "src/cli/index.ts").replace(/\r\n/g, "\n");
     const commands = /subCommands: \{ ([^}]+) \},\n\}\);\n\nvoid runMain/.exec(cliSource)?.[1]?.split(", ") ?? [];
     expect(commands).toEqual(["init", "create", "generate", "validate", "preview", "access", "skill"]);
     for (const command of commands) expect(everything, `command ${command}`).toMatch(new RegExp(`ftg ${command}\\b`));

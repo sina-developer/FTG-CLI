@@ -15,6 +15,8 @@ import { findProjectRoot, importProjectModule, loadConfig } from "../project/con
 import { findFiles } from "../project/layout";
 import type { CommandResult, Problem } from "../util/output";
 import { relativePosix } from "../util/paths";
+import { waitForWriters } from "../write";
+import { readOptionsFile } from "../gen/options";
 import { accessSchema, discoverEntities, fullUpdateWarnings, readIndex, requiredFieldWarnings } from "./access";
 import type { SourceFile } from "./generate";
 
@@ -88,7 +90,7 @@ const tableSchema = z.looseObject({
       }),
     )
     .min(1),
-  filters: z.array(z.looseObject({ name: z.string().min(1), control: z.enum(["text", "select", "boolean", "number", "date"]), label: message })),
+  filters: z.array(z.looseObject({ name: z.string().min(1), control: z.enum(["text", "select", "boolean", "number", "date"]), label: message, dataSource: z.string().optional() })),
   rowActions: z.array(z.looseObject({ id: z.string().min(1), label: message, kind: z.enum(["navigate", "delete", "custom"]) })),
   features: z.array(z.looseObject({ name: z.string().min(1) })),
   pageSizes: z.array(z.number().int().positive()).min(1),
@@ -178,6 +180,11 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
   const errors: Problem[] = [];
   const warnings: Problem[] = [];
 
+  // Another ftg command may be writing right now; files read halfway through that do not agree with each other.
+  if (!(await waitForWriters(projectRoot))) {
+    warnings.push({ code: "WRITE_IN_PROGRESS", message: "Another ftg command is still writing into this project, so some files may have been read before it finished.", fix: "Run `ftg validate` again once the other command is done." });
+  }
+
   // A widget of the project that shares its name with a built-in: say which of the two is drawing.
   for (const name of config.registry?.widgets ?? []) {
     if (!widgetMetaByName[name]) continue;
@@ -222,6 +229,18 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
 
   // Schemas live with the features and entities that own them, so they are found by scanning.
   const scan = (suffixes: string[]) => [...new Set(loaded.layout.scanRoots.flatMap((scanRoot) => findFiles(scanRoot, suffixes)))].sort();
+  // Choices ftg loads by itself are registered by being generated; the provider gets them through options.gen.ts.
+  const optionFiles = scan([".options.gen.ts"]);
+  const listed = existsSync(path.join(root, "options.gen.ts")) ? readFileSync(path.join(root, "options.gen.ts"), "utf8") : "";
+  for (const file of optionFiles) {
+    const known = readOptionsFile(file);
+    if (!known) continue;
+    dataSources.add(known.name);
+    if (!new RegExp(`\\b${known.exportName}\\b`).test(listed)) {
+      warnings.push({ code: "OPTIONS_NOT_LISTED", file: rel(file), message: `"${known.name}" is generated but missing from ${config.root}/options.gen.ts, so the provider does not get it.`, fix: "Run the generate command again: it rebuilds the list." });
+    }
+  }
+  const unregisteredSource = (name: string) => `Write a loader named "${name}" in ${config.root}/registry/index.ts, pass it to <FtgProvider dataSources>, and list the name under registry.dataSources in ftg.config.ts. When the spec has a list endpoint for these records (GET /${name.replace(/\.options$/, "")}s), generating again writes the loader for you.`;
   const sourceFiles = scan([".source.json"]);
   let formCount = 0;
   let modelCount = 0;
@@ -347,6 +366,11 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
           errors.push({ ...where, code: "TABLE_ENTITY_MISMATCH", message: `The table pairs the "${table.model.entity}" model with "${table.query.id}", a list of "${table.query.entity}".`, fix: "Use the model and the api definition of the same entity." });
         }
 
+        for (const filter of table.filters) {
+          if (filter.dataSource && !dataSources.has(filter.dataSource)) {
+            warnings.push({ ...where, code: "DATA_SOURCE_UNREGISTERED", message: `Filter "${filter.name}" loads its choices from data source "${filter.dataSource}", which is not registered yet; the filter will have no choices.`, fix: unregisteredSource(filter.dataSource) });
+          }
+        }
         const seenColumns = new Set<string>();
         for (const column of table.columns) {
           const at = { ...where, column: column.name };
@@ -561,7 +585,7 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
           }
           errors.push(...widgetFit(view, operation.write.fields[view.name], at, `"${view.name}"`));
           if (view.dataSource && !dataSources.has(view.dataSource)) {
-            warnings.push({ ...at, code: "DATA_SOURCE_UNREGISTERED", message: `"${view.name}" loads its options from data source "${view.dataSource}", which is not registered yet; the field will have no options.`, fix: `Add "${view.dataSource}" to dataSources in ${config.root}/registry/index.ts and list it under registry.dataSources in ftg.config.ts.` });
+            warnings.push({ ...at, code: "DATA_SOURCE_UNREGISTERED", message: `"${view.name}" loads its options from data source "${view.dataSource}", which is not registered yet; the field will have no options.`, fix: unregisteredSource(view.dataSource) });
           }
           if (view.columns) {
             const lineFields = operation.write.fields[view.name]?.items?.fields ?? {};
@@ -581,7 +605,7 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
                 }
               }
               if (column.dataSource && !dataSources.has(column.dataSource)) {
-                warnings.push({ ...inLine, code: "DATA_SOURCE_UNREGISTERED", message: `Column "${column.name}" of "${view.name}" loads its options from data source "${column.dataSource}", which is not registered yet; the column will have no options.`, fix: `Add "${column.dataSource}" to dataSources in ${config.root}/registry/index.ts and list it under registry.dataSources in ftg.config.ts.` });
+                warnings.push({ ...inLine, code: "DATA_SOURCE_UNREGISTERED", message: `Column "${column.name}" of "${view.name}" loads its options from data source "${column.dataSource}", which is not registered yet; the column will have no options.`, fix: unregisteredSource(column.dataSource) });
               }
             }
           }

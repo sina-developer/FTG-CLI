@@ -1,6 +1,6 @@
 {
   "name": "ftg",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Schema-driven forms and tables for React, with per-entity permissions: core, engines and the ftg CLI.",
   "type": "module",
   "license": "UNLICENSED",
@@ -49,6 +49,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "prepare": "tsup",
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

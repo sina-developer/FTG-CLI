@@ -38,6 +38,12 @@ function sampleValue(name: string, field: FieldDef, index: number, depth = 0): u
       return inner;
     }
     case "array":
+      // A list of plain values (keywords, channels) gets up to three of them.
+      if (field.items && field.items.type !== "object" && field.items.type !== "array" && depth === 0) {
+        const items = field.items;
+        const values = Array.from({ length: index % 4 }, (_value, at) => sampleValue(name, { ...items, nullable: false }, index + at, depth + 1));
+        return [...new Set(values.map((value) => JSON.stringify(value)))].map((value) => JSON.parse(value) as unknown);
+      }
       // A list of objects (the lines of an invoice) gets one to three of them; lists inside those stay empty.
       if (field.items?.type !== "object" || depth > 0) return [];
       return Array.from({ length: 1 + (index % 3) }, (_line, line) => sampleValue(name, field.items as FieldDef, index * 3 + line, depth + 1));
@@ -134,6 +140,13 @@ function listResponse(query: QueryDef, rows: Row[], search: URLSearchParams): un
     if (wanted === null || wanted === "") continue;
     const field = filter.field ?? param;
     result = result.filter((row) => {
+      if (filter.relation) {
+        // A filter by another record: the row's reference (or one of its references) has that ID.
+        const target = row[filter.relation.readField];
+        const idKey = filter.relation.idKey;
+        const ids = (Array.isArray(target) ? target : [target]).map((entry) => (entry && typeof entry === "object" ? String((entry as Row)[idKey]) : ""));
+        return ids.includes(wanted);
+      }
       const value = row[field];
       if (filter.type === "enum" || filter.type === "boolean" || filter.type === "integer" || filter.type === "number") return String(value) === wanted;
       return String(value ?? "").toLowerCase().includes(wanted.toLowerCase());
@@ -164,6 +177,33 @@ function listResponse(query: QueryDef, rows: Row[], search: URLSearchParams): un
   setPath(body, query.response.itemsPath, result);
   if (query.response.totalPath) setPath(body, query.response.totalPath, total);
   return body;
+}
+
+/**
+ * Stand-in choices for the filters of these tables that load theirs from a data source: the
+ * records the sample rows point at, so choosing one narrows the list the way the real API would.
+ */
+export function sampleDataSources(tables: TableDef[]): Record<string, () => Promise<{ value: string; label: string }[]>> {
+  const out: Record<string, () => Promise<{ value: string; label: string }[]>> = {};
+  for (const table of tables) {
+    for (const filter of table.filters) {
+      const relation = table.query.filters[filter.name]?.relation;
+      if (!filter.dataSource || !relation || out[filter.dataSource]) continue;
+      const seen = new Map<string, string>();
+      for (const row of sampleRows(table.model, 12)) {
+        const target = row[relation.readField];
+        for (const entry of Array.isArray(target) ? target : [target]) {
+          if (!entry || typeof entry !== "object") continue;
+          const record = entry as Row;
+          const id = String(record[relation.idKey]);
+          if (!seen.has(id)) seen.set(id, String(record[relation.labelKey ?? "name"] ?? id));
+        }
+      }
+      const options = [...seen].map(([value, label]) => ({ value, label }));
+      out[filter.dataSource] = async () => options;
+    }
+  }
+  return out;
 }
 
 /** What a network does to a response: the caller gets its own copy, never the objects the backend keeps. */

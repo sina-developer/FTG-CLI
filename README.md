@@ -12,6 +12,7 @@ One package with these parts:
 | `ftg/table` | The table engine (client): `<FtgTable>`. Needs `@tanstack/react-table`, `@tanstack/react-query` and `nuqs` |
 | `ftg/testing` | Test helpers and a native-element UI kit, used by the generated tests |
 | `ftg/gallery` | `<FtgGallery>`: every input type on one page, live. A page for development, not for end users |
+| `ftg/base-ui` | Adapters `ftg.ui.ts` uses when the project's shadcn/ui components are built on Base UI |
 
 The documents it is built from are in [docs/](docs):
 
@@ -529,7 +530,37 @@ Rendered inside your own provider it also shows the widgets your project registe
 
 Forms are drawn with your project's own components through `ftg.ui.ts`, so they follow your theme and you can restyle them. `ftg init` checks for shadcn/ui, explains why it is needed, and offers to run `npx shadcn@latest init`; declining stops with nothing changed. If shadcn is present but components are missing, only those are added.
 
+Tables draw with a few more components (`table checkbox dropdown-menu badge skeleton dialog`). `ftg init --tables` installs them up front; otherwise `ftg generate table --install-shadcn` adds what is missing, and `ftg create` offers to.
+
 To move to another kit later (for example a company `@acme/ui` with the same components), change the imports in `ftg.ui.ts`. Nothing else imports the kit.
+
+### Radix or Base UI
+
+shadcn/ui comes in two flavours: built on Radix or on Base UI. `npx shadcn@latest init` now picks Base UI by default (`"style": "base-nova"` in `components.json`; `-b radix` gives `radix-nova`). Both work, and both draw with your own components, customised or not.
+
+`ftg init` reads the style (or, without a telling style, the imports of your component files and your dependencies). For Radix, `ftg.ui.ts` lists the components as they are. For Base UI, the components whose API differs from the Radix flavour the engines speak go through a thin adapter from `ftg/base-ui`; the rest are listed as they are:
+
+```ts
+import { baseUi } from "ftg/base-ui";
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
+// …
+export const ui = {
+  Select: baseUi.Select(Select),
+  SelectTrigger,
+  // …
+} satisfies FtgUiContract;
+```
+
+| Adapter | What it bridges |
+| --- | --- |
+| `Select`, `SelectItem` | Base UI reports `null` for "nothing chosen" (the engines use `""`) and shows the raw value in the trigger unless it is given the items' labels; the adapter collects them from the `SelectItem`s |
+| `RadioGroup` | Base UI's value is `unknown`; the engines get a string |
+| `Checkbox` | Radix's `checked="indeterminate"` is Base UI's separate `indeterminate` prop |
+| `DropdownMenuTrigger` | Radix's `asChild` is Base UI's `render` prop |
+| `DropdownMenuItem`, `DropdownMenuCheckboxItem` | Radix's `onSelect` is Base UI's `onClick`; `event.preventDefault()` still keeps the menu open |
+| `DropdownMenuLabel` | Base UI only allows a menu label inside a group, so the label gets one (`DropdownMenuGroup` from your `dropdown-menu`) |
+
+The adapters only translate props: every pixel is still drawn by your component, so your styling and changes stay. If something cannot be adapted, `ftg init` stops before writing anything: `BASE_UI_OUTDATED` when the components use the pre-1.0 package `@base-ui-components/react`, `BASE_UI_COMPONENT_INCOMPLETE` when an edited component file lacks an export an adapter needs. Each names the shadcn command that fixes it.
 
 The built-in `date` widget is Gregorian. For the Persian calendar there is `jalali-date` (see below).
 

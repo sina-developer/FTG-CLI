@@ -62,6 +62,7 @@ const init = defineCommand({
     api: { type: "string", description: "Name of the first API/backend (default: core)" },
     locales: { type: "string", description: "Comma-separated locales, the first is the default (default: en)" },
     "install-shadcn": { type: "boolean", description: "Run the shadcn CLI without asking when shadcn/ui or components are missing" },
+    tables: { type: "boolean", description: "Also install the components tables draw with (table, checkbox, dropdown-menu, badge, skeleton, dialog)" },
     skill: { type: "boolean", default: true, description: "Install the skill that teaches an AI assistant how to work with ftg in this project. Use --no-skill to skip" },
   },
   run: ({ args }) =>
@@ -76,6 +77,7 @@ const init = defineCommand({
           api: args.api,
           locales: args.locales?.split(",").map((locale) => locale.trim()).filter(Boolean),
           installShadcn: args["install-shadcn"],
+          tables: args.tables,
           skill: args.skill,
           dryRun: args["dry-run"],
           ask: isInteractive(args.json)
@@ -197,6 +199,7 @@ const generateTable = defineCommand({
     feature: { type: "string", description: "Feature folder per operation: listUsers=users-list (default: the operationId in kebab-case)" },
     features: { type: "string", description: `Table features, joined with +: ${tableFeatureMetas.map((meta) => meta.name).join(", ")}. One list for all (search+filters+pagination), or per operation: listUsers=search+pagination. Default: what the endpoint supports` },
     "on-conflict": { type: "string", description: "For files edited by hand: keep, replace or new (write beside as .new)" },
+    "install-shadcn": { type: "boolean", description: "Run the shadcn CLI without asking to add the components tables draw with, when some are missing" },
   },
   run: ({ args }) =>
     runCommand(
@@ -217,6 +220,7 @@ const generateTable = defineCommand({
           features: parsePairs(args.feature),
           tableFeatures: parseFeatureLists(args.features),
           onConflict: policy as ConflictPolicy | undefined,
+          installShadcn: args["install-shadcn"],
           dryRun: args["dry-run"],
         });
       },

@@ -9,7 +9,7 @@ import { sketchForm } from "../gen/ascii";
 import { defaultLayout, layoutPresets } from "../gen/layouts";
 import { buildTableView, editFor, featureChoices, sketchTable, type TableView } from "../gen/table";
 import { buildList } from "../openapi/list";
-import { inspectShadcn, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
+import { assertBaseUiAdaptable, inspectShadcn, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
 import { listOperations } from "../openapi/ir";
 import { loadSpec } from "../openapi/load";
 import { findProjectRoot, loadConfig, readState } from "../project/config";
@@ -206,6 +206,7 @@ export async function runCreate(options: { cwd: string; dryRun?: boolean }): Pro
       const code = await runShadcn(projectRoot, args);
       if (code !== 0) throw new CliError({ code: "SHADCN_FAILED", message: `\`${shadcnCommand(args)}\` exited with code ${code}.`, fix: "Fix the error shown above, then run ftg create again." });
     }
+    if (!options.dryRun) assertBaseUiAdaptable(projectRoot, inspectShadcn(projectRoot, { tables: true }), { tables: true });
   }
   const features: Record<string, string> = {};
   const layouts: Record<string, string> = {};
@@ -369,7 +370,7 @@ export async function runCreate(options: { cwd: string; dryRun?: boolean }): Pro
           try {
             // The page draws with ftg.ui.ts, so it needs the table components now rather than at the end.
             const uiPath = path.join(loaded.root, "ftg.ui.ts");
-            const kit = planTableUi(readFileSync(uiPath, "utf8"), loaded.config.ui.importPath);
+            const kit = planTableUi(readFileSync(uiPath, "utf8"), loaded.config.ui.importPath, inspectShadcn(projectRoot).base);
             if (kit.action === "manual") throw new Error(`ftg.ui.ts was edited by hand and lacks the table components. Add: ${kit.lines.join(" ")}`);
             if (kit.action === "upgrade") {
               writeFileSync(uiPath, kit.content, "utf8");

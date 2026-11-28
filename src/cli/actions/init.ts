@@ -4,7 +4,7 @@ import type { FtgConfig } from "../../core/types";
 import { PACKAGE_NAME } from "../../core/version";
 import { configExists, configFile, CONFIG_FILE, findProjectRoot, loadConfig } from "../project/config";
 import { detectWorkspace, hasDependency, readPackageJson } from "../project/detect";
-import { inspectShadcn, runShadcn, shadcnCommand, uiFile } from "../project/shadcn";
+import { assertBaseUiAdaptable, inspectShadcn, runShadcn, shadcnCommand, uiFile } from "../project/shadcn";
 import { CliError, missingFlag, type CommandResult } from "../util/output";
 import { relativePosix } from "../util/paths";
 import { commit, plan, type PlannedFile } from "../write";
@@ -171,6 +171,8 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
     if (!options.dryRun) shadcn = inspectShadcn(projectRoot, scope);
   }
   if (!hadConfig) config.ui.importPath = shadcn.importPath;
+  // Base UI components are adapted in ftg.ui.ts; stop here if that cannot work, before writing anything.
+  if (!options.dryRun) assertBaseUiAdaptable(projectRoot, shadcn, scope);
 
   const root = path.resolve(projectRoot, config.root);
   const file = (absolute: string, content: string): PlannedFile => ({
@@ -181,7 +183,7 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
   });
   const files: PlannedFile[] = [
     file(path.join(projectRoot, CONFIG_FILE), configFile(config)),
-    file(path.join(root, "ftg.ui.ts"), uiFile(config.ui.importPath, scope)),
+    file(path.join(root, "ftg.ui.ts"), uiFile(config.ui.importPath, scope, shadcn.base)),
     ...Object.entries(config.apis).map(([, api]) => file(path.resolve(projectRoot, api.conventions), conventionsFile())),
     file(path.join(root, "registry", "index.ts"), registryFile()),
     file(path.join(root, "templates", ".gitkeep"), ""),
@@ -214,7 +216,7 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
     dryRun: options.dryRun === true,
     projectRoot,
     root: config.root,
-    shadcn: { installed: shadcn.installed, importPath: shadcn.importPath, missing: shadcn.missing, ran },
+    shadcn: { installed: shadcn.installed, importPath: shadcn.importPath, base: shadcn.base, missing: shadcn.missing, ran },
     files: items.map((item) => ({ path: item.rel, action: item.action })),
     nextSteps,
   };

@@ -13,7 +13,7 @@ import { hashText, loadSpec, type LoadedSpec } from "../openapi/load";
 import { findProjectRoot, loadConfig, statePath, type LoadedConfig } from "../project/config";
 import { dependencyAvailable } from "../project/detect";
 import { checkName, importSpecifier } from "../project/layout";
-import { inspectShadcn, planTableUi, shadcnCommand } from "../project/shadcn";
+import { assertBaseUiAdaptable, inspectShadcn, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
 import { CliError, EXIT, missingFlag, type CommandResult } from "../util/output";
 import { isUrl, kebab, relativePosix } from "../util/paths";
 import { commit, plan, writesOwnPath, type ConflictPolicy, type PlanItem, type PlannedFile } from "../write";
@@ -56,6 +56,8 @@ export type GenerateOptions = {
   onConflict?: ConflictPolicy;
   /** Write a test file per form. Default: true, when the project has Vitest or Jest. */
   tests?: boolean;
+  /** Run the shadcn CLI without asking when tables need components the project does not have. */
+  installShadcn?: boolean;
   dryRun?: boolean;
   /** Present only in a terminal: decides one hand-edited file. */
   resolveConflict?: (item: PlanItem) => Promise<ConflictPolicy>;
@@ -392,18 +394,35 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
 
   // Tables draw with more of the UI kit and need the table libraries.
   if (prepared.resources.some((resource) => resource.tables.length > 0)) {
-    const shadcn = inspectShadcn(projectRoot, { tables: true });
+    let shadcn = inspectShadcn(projectRoot, { tables: true });
     if (shadcn.missing.length > 0) {
-      throw new CliError({
-        code: "UI_COMPONENTS_MISSING",
-        message: `Tables need these UI components, which the project does not have: ${shadcn.missing.join(", ")}.`,
-        fix: `Run \`${shadcnCommand(["add", ...shadcn.missing])}\`, then run the command again. \`ftg create\` offers to do it for you.`,
-        missing: shadcn.missing,
-      });
+      const args = ["add", ...shadcn.missing, "--yes"];
+      if (!options.installShadcn || options.dryRun) {
+        throw new CliError({
+          code: "UI_COMPONENTS_MISSING",
+          message: `Tables need these UI components, which the project does not have: ${shadcn.missing.join(", ")}.`,
+          fix: `Run the command again with --install-shadcn to add them, or run \`${shadcnCommand(args)}\` yourself. \`ftg create\` offers to do it for you.`,
+          missing: shadcn.missing,
+        });
+      }
+      const code = await runShadcn(projectRoot, args);
+      if (code !== 0) {
+        throw new CliError({ code: "SHADCN_FAILED", message: `\`${shadcnCommand(args)}\` exited with code ${code}.`, fix: "Fix the error shown above, then run the command again." });
+      }
+      shadcn = inspectShadcn(projectRoot, { tables: true });
+      if (shadcn.missing.length > 0) {
+        throw new CliError({
+          code: "UI_COMPONENTS_MISSING",
+          message: `\`${shadcnCommand(args)}\` ran, but these components are still missing: ${shadcn.missing.join(", ")}.`,
+          fix: `Check the \`ui\` alias in components.json, add the components with \`${shadcnCommand(["add", ...shadcn.missing])}\`, then run the command again.`,
+          missing: shadcn.missing,
+        });
+      }
     }
+    assertBaseUiAdaptable(projectRoot, shadcn, { tables: true });
     const uiPath = path.join(loaded.root, "ftg.ui.ts");
     if (existsSync(uiPath)) {
-      const kit = planTableUi(await readFile(uiPath, "utf8"), loaded.config.ui.importPath);
+      const kit = planTableUi(await readFile(uiPath, "utf8"), loaded.config.ui.importPath, shadcn.base);
       if (kit.action === "upgrade") files.push({ path: uiPath, rel: rel(uiPath), content: kit.content, kind: "generated" });
       else if (kit.action === "manual") {
         testWarnings.push({

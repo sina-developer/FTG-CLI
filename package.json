@@ -29,6 +29,10 @@
       "types": "./dist/gallery.d.ts",
       "default": "./dist/gallery.js"
     },
+    "./base-ui": {
+      "types": "./dist/base-ui.d.ts",
+      "default": "./dist/base-ui.js"
+    },
     "./styles.css": "./styles.css",
     "./package.json": "./package.json"
   },

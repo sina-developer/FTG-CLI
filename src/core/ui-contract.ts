@@ -184,3 +184,19 @@ export const shadcnComponentFor: Record<FtgUiPrimitive, string> = {
   DialogDescription: "dialog",
   DialogFooter: "dialog",
 };
+
+/**
+ * shadcn/ui is built on Radix (the API the contract follows) or on Base UI. For Base UI, these
+ * primitives go through an adapter from `ftg/base-ui` in `ftg.ui.ts`; the rest pass through as
+ * they are. The value lists extra components of the same file an adapter needs.
+ */
+export const baseUiAdapters: Partial<Record<FtgUiPrimitive, string[]>> = {
+  Select: [],
+  SelectItem: [],
+  RadioGroup: [],
+  Checkbox: [],
+  DropdownMenuTrigger: [],
+  DropdownMenuItem: [],
+  DropdownMenuCheckboxItem: [],
+  DropdownMenuLabel: ["DropdownMenuGroup"],
+};

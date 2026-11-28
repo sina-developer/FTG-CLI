@@ -9,7 +9,7 @@ import { readJsonc } from "../project/detect";
 import { tsAliases } from "../project/layout";
 import { CliError } from "../util/output";
 import { relativePosix } from "../util/paths";
-import { buildFixtures, formModule, isTableSource, mainModule, pageHtml, PREVIEW, previewCss, tableMainModule, tableModule, type PreviewSource } from "./page";
+import { buildFixtures, formModule, galleryMainModule, galleryModule, isGallerySource, isTableSource, mainModule, pageHtml, PREVIEW, previewCss, tableMainModule, tableModule, type PreviewSource } from "./page";
 
 /** The few Vite APIs the preview uses, typed loosely because Vite comes from the project. */
 type ViteServer = {
@@ -81,7 +81,7 @@ export type PreviewHandle = {
 };
 
 /**
- * Starts a dev server in the project that serves one page: the form, drawn with the project's
+ * Starts a dev server in the project that serves one page: the form, the table or the input gallery, drawn with the project's
  * own components and stylesheet, against a stand-in backend. It uses the project's Vite and
  * its vite.config when there is one, and writes no files.
  */
@@ -112,6 +112,13 @@ export async function startPreview(loaded: LoadedConfig, initial: PreviewSource,
 
   let source = initial;
   const modules = (): Record<string, string> => {
+    if (isGallerySource(source)) {
+      return {
+        [PREVIEW.main]: galleryMainModule({ ui: rooted(uiFile) }),
+        [PREVIEW.form]: galleryModule(source),
+        [PREVIEW.css]: previewCss(css ? rooted(path.join(projectRoot, css)) : undefined, engineDist),
+      };
+    }
     if (isTableSource(source)) {
       return {
         [PREVIEW.main]: tableMainModule({ ui: rooted(uiFile) }),

@@ -4,6 +4,7 @@ import type { TableDef } from "../../core/table-types";
 import type { FormDef } from "../../core/types";
 import { findProjectRoot, importProjectModule, loadConfig, type LoadedConfig } from "../project/config";
 import { findFiles } from "../project/layout";
+import { projectMetas } from "../project/widgets";
 import { startPreview, type PreviewHandle } from "../preview/server";
 import { CliError } from "../util/output";
 import { relativePosix } from "../util/paths";
@@ -30,6 +31,15 @@ export function listPreviewable(loaded: LoadedConfig): Previewable[] {
     }
   }
   return found.sort((a, b) => a.feature.localeCompare(b.feature));
+}
+
+/** Starts the gallery: every input type on one page, with the project's components and theme. Needs nothing generated. */
+export async function openGallery(options: { cwd: string; port?: number; quiet?: boolean }): Promise<{ handle: PreviewHandle; widgets: string[]; projectWidgets: string[] }> {
+  const projectRoot = findProjectRoot(options.cwd);
+  const loaded = await loadConfig(projectRoot);
+  const projectWidgets = [...(loaded.config.registry?.widgets ?? [])].sort();
+  const handle = await startPreview(loaded, { kind: "gallery", title: "Input types", projectWidgets }, { port: options.port, quiet: options.quiet });
+  return { handle, widgets: Object.keys(projectMetas()), projectWidgets };
 }
 
 /** Starts the live preview of a form or table that exists in the project. Edits to its file show up as they are saved. */

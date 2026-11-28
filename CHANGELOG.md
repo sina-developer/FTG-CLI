@@ -2,6 +2,16 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.10.0
+
+A gallery of every input type.
+
+- `ftg preview --inputs` opens one page with all the input types, drawn with the project's components and theme. Each has examples you can type into, the request body it would send right now (worked out through the same transforms and validation a generated form uses), and the lines to write in a form file. It needs nothing generated. The interactive `ftg preview` offers it as "All input types".
+- The page has switches for sample values, disabled inputs, an error under every input and the code; a search; and dark mode, RTL and the engine's Persian texts in the page bar.
+- New entry `ftg/gallery` with `<FtgGallery>`, the same page as a component. Rendered inside a project's own `<FtgProvider>` it also shows the project's widgets, with the examples passed in `stories`. The examples of the built-ins are exported as `galleryStories`.
+- A test fails when a widget is added without an example, so the gallery cannot fall behind.
+- `--inputs` is the only new flag. Nothing existing changes: no schema key, no UI contract primitive, no generated file.
+
 ## 0.9.0
 
 Twenty-one more input types.

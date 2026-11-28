@@ -1,6 +1,6 @@
 {
   "name": "ftg",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Schema-driven forms and tables for React, with per-entity permissions: core, engines and the ftg CLI.",
   "type": "module",
   "license": "UNLICENSED",
@@ -24,6 +24,10 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
+    },
+    "./gallery": {
+      "types": "./dist/gallery.d.ts",
+      "default": "./dist/gallery.js"
     },
     "./styles.css": "./styles.css",
     "./package.json": "./package.json"

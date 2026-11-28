@@ -115,6 +115,18 @@ Return `undefined` for a key the library does not have, so the engine can fall b
 
 Tailwind v4. The second line lets Tailwind see the classes the engines use. Without it forms and tables render unstyled.
 
+## The input gallery
+
+```tsx
+import { FtgGallery } from "ftg/gallery";
+
+<FtgProvider ui={ui} widgets={widgets}>
+  <FtgGallery stories={ownStories} />
+</FtgProvider>
+```
+
+A development page: every input type, live, with the kit and the widgets of the provider around it. Project widgets come first; each needs an entry in `stories` (`{ id, widget, fields: [{ name, label, field, sample? }] }`, plain data) or it is shown on a text field. Keep it out of what end users reach. Without a page of its own, `ftg preview --inputs` shows the built-ins.
+
 ## Dependencies
 
 `react-hook-form` for forms; `@tanstack/react-table`, `@tanstack/react-query` and `nuqs` for tables. `ftg generate table` warns with the exact install command when they are missing (`TABLE_DEPS_MISSING`).

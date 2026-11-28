@@ -22,7 +22,12 @@ export type PreviewSource =
   | { kind: "file"; title: string; form: FormDef; importPath: string }
   | { kind: "inline"; title: string; form: FormDef }
   | { kind: "file"; title: string; table: TableDef; importPath: string }
-  | { kind: "inline"; title: string; table: TableDef };
+  | { kind: "inline"; title: string; table: TableDef }
+  /** Every input type on one page. `projectWidgets` are the names the project registered, which only its own app can draw. */
+  | { kind: "gallery"; title: string; projectWidgets: string[] };
+
+export type GallerySource = Extract<PreviewSource, { kind: "gallery" }>;
+export const isGallerySource = (source: PreviewSource): source is GallerySource => source.kind === "gallery";
 
 export const isTableSource = (source: PreviewSource): source is Extract<PreviewSource, { table: TableDef }> => "table" in source;
 
@@ -191,6 +196,65 @@ function App() {
             ),
           ),
     ),
+  );
+}
+
+createRoot(document.getElementById("root")).render(h(App));
+`;
+}
+
+/** What the gallery page needs to know about the project. */
+export function galleryModule(source: GallerySource): string {
+  return `export const title = ${JSON.stringify(source.title)};\nexport const projectWidgets = ${JSON.stringify(source.projectWidgets)};\n`;
+}
+
+/**
+ * The preview app for the input gallery: every input type the package has, drawn with the
+ * project's components and stylesheet. The page itself is the package's gallery component.
+ */
+export function galleryMainModule(imports: { ui: string }): string {
+  return `import { createElement as h, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { FtgProvider } from "${PACKAGE_NAME}/form";
+import { FtgGallery } from "${PACKAGE_NAME}/gallery";
+import "${PREVIEW.css}";
+import { ui } from ${JSON.stringify(imports.ui)};
+import { projectWidgets, title } from "${PREVIEW.form}";
+
+const bar = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "16px", padding: "8px 16px", font: "12px/1.4 system-ui, sans-serif", borderBottom: "1px solid color-mix(in srgb, currentColor 15%, transparent)" };
+const toggle = { display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" };
+const note = { margin: "0 auto", maxWidth: "1200px", padding: "12px 24px 0", font: "12px/1.5 system-ui, sans-serif", opacity: 0.75 };
+
+function Toggle({ label, checked, onChange }) {
+  return h("label", { style: toggle }, h("input", { type: "checkbox", checked, onChange: (event) => onChange(event.target.checked) }), label);
+}
+
+function App() {
+  const [dark, setDark] = useState(false);
+  const [rtl, setRtl] = useState(false);
+  const [persian, setPersian] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    document.documentElement.dir = rtl ? "rtl" : "ltr";
+  }, [dark, rtl]);
+
+  return h(
+    "div",
+    { "data-ftg-preview": "inputs" },
+    h(
+      "div",
+      { style: bar },
+      h("strong", null, "ftg preview"),
+      h("span", null, title),
+      h(Toggle, { label: "Dark", checked: dark, onChange: setDark }),
+      h(Toggle, { label: "RTL", checked: rtl, onChange: setRtl }),
+      h(Toggle, { label: "Persian texts", checked: persian, onChange: setPersian }),
+    ),
+    projectWidgets.length > 0
+      ? h("p", { style: note, "data-ftg-preview-note": projectWidgets.length }, "This page shows the input types of the package. Your own (" + projectWidgets.join(", ") + ") are drawn by components only your app has: to see them here too, render the FtgGallery component from ${PACKAGE_NAME}/gallery inside your own FtgProvider.")
+      : null,
+    h("main", { style: { margin: "0 auto", maxWidth: "1200px", padding: "24px" } }, h(FtgProvider, { ui, locale: persian ? "fa" : "en" }, h(FtgGallery))),
   );
 }
 

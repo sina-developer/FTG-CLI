@@ -102,6 +102,8 @@ The generator picks one per field from its type, format, name and what it is a l
 - `dependsOn: ["countryId"]` on a field reloads its data source when that field changes (the loader gets `values`) and clears a choice that is no longer offered. The generator writes it from `x-depends-on` in the spec.
 - `repeater` takes the same `columns` as `line-items`: to turn a grid into cards, change only `widget`.
 
+To look at every widget before choosing, `ftg preview --inputs` opens a page with all of them, live ([cli.md](cli.md)).
+
 A different widget for one field: change `widget` in the form file. A project widget is a component taking `WidgetProps` (from `ftg/form`), exported from `src/ftg/registry/index.ts`, passed to `<FtgProvider widgets>`, and listed under `registry.widgets` in `ftg.config.ts`.
 
 `hidden` fields are not drawn but are part of the request (a `version`, an ID). Do not remove them.
@@ -164,6 +166,7 @@ Server validation errors land on their fields by the API's conventions (see [wir
 - **"Use the Persian calendar"**: `widget: "jalali-date"` on the field, or `defaultWidgets: { date: "jalali-date" }` in `ftg.config.ts` for every form generated from then on. The value sent stays a Gregorian `YYYY-MM-DD`.
 - **"Let the user pick several"**: the field must be a list in the spec. A short enum gets `checkbox-group`, a long one or a list of IDs `multi-select`; `transfer-list` by name.
 - **"Make this a dropdown from the API"**: `widget: "select"`, `dataSource: "<name>"`, and register the loader ([wiring.md](wiring.md)).
+- **"Show me the inputs" / "which input should I use?"**: `ftg preview --inputs`. For a page inside the app, render `<FtgGallery />` from `ftg/gallery` inside the provider ([wiring.md](wiring.md)).
 - **"Two columns / tabs / steps"**: change `layout` in the form file, or generate with `--layout`.
 - **"Validate X"**: constraints come from the model. Add them in `<feature>.api.ts` (`fields: { phone: { pattern: "^\\+?[0-9]{7,15}$" } }`). Do not validate inside a widget or in `onSubmit`.
 - **"Prefill a create form"**: pass `initial` with the values to start from.

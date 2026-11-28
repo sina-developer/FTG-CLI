@@ -11,6 +11,7 @@ One package with these parts:
 | `ftg/form` | The form engine (client): `<FtgProvider>`, `<FtgForm>`, and the permission store (`createPermissionStore`) |
 | `ftg/table` | The table engine (client): `<FtgTable>`. Needs `@tanstack/react-table`, `@tanstack/react-query` and `nuqs` |
 | `ftg/testing` | Test helpers and a native-element UI kit, used by the generated tests |
+| `ftg/gallery` | `<FtgGallery>`: every input type on one page, live. A page for development, not for end users |
 
 The documents it is built from are in [docs/](docs):
 
@@ -28,6 +29,7 @@ ftg init        # once per project: shadcn/ui check, ftg.config.ts, wiring folde
 ftg create      # guided: pick the spec, endpoints, then a feature and a layout per form
 ftg validate    # the gate for anything a person, a generator or an AI wrote
 ftg preview     # open a generated form in the browser with your components and theme
+ftg preview --inputs   # every input type on one page, live, with your components
 ftg skill       # teach your AI assistant how to work with ftg in this project
 ```
 
@@ -468,6 +470,46 @@ Opens the form in your browser, drawn with your own components and your styleshe
 
 The stand-in backend is a small in-page client, not MSW, so no service worker file is added to your `public/` folder.
 
+### Every input type on one page
+
+```bash
+ftg preview --inputs
+```
+
+Opens a gallery of all the input types, in the way a component workshop shows components: each one drawn with your components and your theme, with one or more examples you can type into. It needs nothing generated, so it works right after `ftg init`.
+
+- **Per input:** what it is for, when the generator picks it, and the examples (a mask that is sent with or without its pattern, a percentage kept as a fraction, a list of IDs).
+- **Sends:** beside each example, the request body it would send right now. It follows your typing and goes through the same steps a generated form uses, so `1299` typed into a price kept in cents shows `129900`. When the value is not valid yet, it says why.
+- **Code:** the lines to write in a form file for that example, with a copy button, and the field as the model has it.
+- **Switches:** start empty or with sample values, disable everything, show an error under every input, open all the code. The page bar adds dark mode, RTL and the Persian texts of the engine.
+- **Search** by name, by what an input is for, or by group ("several choices").
+
+The same page is a component, so it can live in your app while you develop (a route behind a flag, a page of your own Storybook):
+
+```tsx
+import { FtgGallery } from "ftg/gallery";
+
+// Inside your <FtgProvider>, so it uses your UI kit and your widgets.
+<FtgGallery />
+```
+
+Rendered inside your own provider it also shows the widgets your project registered, first on the page. Give each an example through `stories`, or it is shown on a plain text field:
+
+```tsx
+<FtgGallery
+  stories={[
+    {
+      id: "national-id",
+      widget: "national-id",
+      note: "Digits only.",
+      fields: [{ name: "nationalId", label: "National ID", field: { type: "string", required: true, maxLength: 10 }, sample: "0012345678" }],
+    },
+  ]}
+/>
+```
+
+`ftg preview --inputs` shows the package's inputs only: the CLI knows the names of your widgets, not where their components are.
+
 ## Running it again
 
 - `*.gen.ts` is always rewritten.
@@ -543,6 +585,7 @@ Things worth knowing:
 - **`jalali-date`** opens its calendar under the box without a popover component, so it works with the UI kit the project already has. The same goes for `slider` (the browser's own range input) and the others: none of the inputs needs a new shadcn component.
 - **Your own widget keeps its name.** If your project registered a widget before ftg had one with that name (`tags`, say), yours keeps drawing its fields after an upgrade and ftg's stands aside; `ftg validate` mentions it (`WIDGET_SHADOWS_BUILTIN`). The fourteen original ones (`text` … `line-items`) cannot be replaced.
 - `examples/events-api.yaml` uses most of these.
+- **To see them all, live:** `ftg preview --inputs` (see [Live preview](#live-preview)).
 
 Two ways to add one:
 

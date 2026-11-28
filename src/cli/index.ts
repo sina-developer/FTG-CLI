@@ -6,7 +6,7 @@ import { FTG_VERSION } from "../core/version";
 import { runAccessList, runAccessRemove, runAccessSet, runAccessSync, type AccessChange } from "./actions/access";
 import { runGenerate } from "./actions/generate";
 import { runInit, WHY_SHADCN } from "./actions/init";
-import { listPreviewable, openPreview } from "./actions/preview";
+import { listPreviewable, openGallery, openPreview } from "./actions/preview";
 import { runSkill } from "./actions/skill";
 import { runValidate } from "./actions/validate";
 import { findProjectRoot, loadConfig } from "./project/config";
@@ -329,12 +329,13 @@ const create = defineCommand({
 });
 
 const preview = defineCommand({
-  meta: { name: "preview", description: "Open a generated form or table in the browser with your components and theme, against a stand-in backend" },
+  meta: { name: "preview", description: "Open a generated form or table (or, with --inputs, every input type) in the browser with your components and theme, against a stand-in backend" },
   args: {
     ...common,
     feature: { type: "positional", required: false, description: "Feature folder of the form or table, for example create-user or list-users" },
     port: { type: "string", description: "Port to try first (default: 4400)" },
     open: { type: "boolean", default: true, description: "Open the browser. Use --no-open to only print the URL" },
+    inputs: { type: "boolean", default: false, description: "Show every input type on one page, live, in place of one form or table" },
   },
   run: async ({ args }) => {
     const cwd = cwdOf(args);
@@ -347,20 +348,50 @@ const preview = defineCommand({
     };
     try {
       const projectRoot = findProjectRoot(cwd);
+      const port = args.port ? Number(args.port) : undefined;
+      if (args.port && !Number.isInteger(port)) throw new CliError({ code: "BAD_FLAG", message: `--port must be a number, got "${args.port}".`, fix: "Use a port such as 4400." });
+      const stopOnSignal = (handle: { close: () => Promise<void> }) => {
+        const stop = () => void handle.close().finally(() => process.exit(EXIT.ok));
+        process.on("SIGINT", stop);
+        process.on("SIGTERM", stop);
+      };
+      /** The gallery of input types: asked for with --inputs, or picked from the list. */
+      const gallery = async () => {
+        const { handle, widgets, projectWidgets } = await openGallery({ cwd: projectRoot, port, quiet: args.json });
+        const canOpen = args.open && previewAvailability(projectRoot).browser;
+        if (args.json) {
+          process.stdout.write(`${JSON.stringify({ ok: true, command: "preview", url: handle.url, kind: "inputs", widgets, projectWidgets, stylesheet: handle.css ?? null, opened: canOpen }, null, 2)}\n`);
+        } else {
+          console.log(`\n${styleText("bold", "ftg preview · input types")}\n  ${styleText("cyan", handle.url)}\n`);
+          console.log(handle.css ? `  Styles: ${handle.css}` : "  No global stylesheet was found; the page uses plain Tailwind without your theme.");
+          console.log(`  ${widgets.length} input types, drawn with your components. Type into them to see what each would send.`);
+          if (projectWidgets.length > 0) console.log(`  Your own widgets (${projectWidgets.join(", ")}) need your app: render <FtgGallery /> inside your <FtgProvider> to see them too.`);
+          console.log("  Press Ctrl+C to stop.\n");
+        }
+        if (canOpen) openBrowser(handle.url);
+        stopOnSignal(handle);
+      };
+      if (args.inputs) {
+        if (args.feature) throw new CliError({ code: "BAD_FLAG", message: `--inputs shows every input type; it cannot be combined with a feature ("${args.feature}").`, fix: "Use one of the two: `ftg preview --inputs` or `ftg preview <feature>`." });
+        return await gallery();
+      }
       let feature = args.feature;
       if (!feature) {
         const available = listPreviewable(await loadConfig(projectRoot));
-        if (!isInteractive(args.json) || available.length === 0) {
+        if (!isInteractive(args.json)) {
           throw available.length === 0
-            ? new CliError({ code: "NOTHING_TO_PREVIEW", message: "This project has no generated forms or tables yet.", fix: "Generate one first: `ftg create`." })
-            : missingFlag("feature", `which form or table to preview. Available: ${available.map((entry) => entry.feature).join(", ")}. Pass it as the first argument: ftg preview <feature>.`);
+            ? new CliError({ code: "NOTHING_TO_PREVIEW", message: "This project has no generated forms or tables yet.", fix: "Generate one first: `ftg create`. To see every input type instead: `ftg preview --inputs`." })
+            : missingFlag("feature", `which form or table to preview. Available: ${available.map((entry) => entry.feature).join(", ")}. Pass it as the first argument: ftg preview <feature>. For every input type on one page: ftg preview --inputs.`);
         }
-        const picked = await p.select({ message: "Which one?", options: available.map((entry) => ({ value: entry.feature, label: entry.feature, hint: `${entry.kind} · ${entry.operation}` })) });
+        const ALL_INPUTS = "\u0000inputs";
+        const picked = await p.select({
+          message: "Which one?",
+          options: [...available.map((entry) => ({ value: entry.feature, label: entry.feature, hint: `${entry.kind} · ${entry.operation}` })), { value: ALL_INPUTS, label: "All input types", hint: "a page with every input, live" }],
+        });
         if (p.isCancel(picked)) process.exit(EXIT.ok);
+        if (picked === ALL_INPUTS) return await gallery();
         feature = picked as string;
       }
-      const port = args.port ? Number(args.port) : undefined;
-      if (args.port && !Number.isInteger(port)) throw new CliError({ code: "BAD_FLAG", message: `--port must be a number, got "${args.port}".`, fix: "Use a port such as 4400." });
       const { handle, target } = await openPreview({ cwd: projectRoot, feature, port, quiet: args.json });
       const canOpen = args.open && previewAvailability(projectRoot).browser;
       if (args.json) {
@@ -372,9 +403,7 @@ const preview = defineCommand({
         console.log("  Press Ctrl+C to stop.\n");
       }
       if (canOpen) openBrowser(handle.url);
-      const stop = () => void handle.close().finally(() => process.exit(EXIT.ok));
-      process.on("SIGINT", stop);
-      process.on("SIGTERM", stop);
+      stopOnSignal(handle);
     } catch (error) {
       fail(error);
     }

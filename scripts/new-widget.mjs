@@ -100,5 +100,6 @@ console.log(`Created src/widgets/${name}/ (since ${since}).
 Next:
   1. Fill in meta.ts and widget.tsx.
   2. Add a case to tests/form.test.tsx if it has its own behavior.
-  3. npm test, then bump the version to ${since} and add a CHANGELOG entry.
+  3. Add it to galleryWidgets and galleryStories in src/gallery/stories.ts, and name it in skill/reference/forms.md.
+  4. npm test, then bump the version to ${since} and add a CHANGELOG entry.
 See docs/adding-a-widget.md.`);

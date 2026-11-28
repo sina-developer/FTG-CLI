@@ -45,7 +45,9 @@ This creates the folder, adds the two imports (`src/widgets/metas.ts`, `src/widg
 2. Write `widget.tsx`.
 3. If it needs a UI primitive the contract does not have, add it to `src/core/ui-contract.ts` as **optional** (`Calendar?: …`) and map it in `shadcnComponentFor`. The widget must handle the primitive being absent.
 4. Add a test in `tests/form.test.tsx` if it has behavior of its own.
-5. `npm test`. Bump the minor version in `package.json` and `src/core/version.ts`, and add a `CHANGELOG.md` entry.
+5. Put it on the gallery page: in `src/gallery/stories.ts`, add it to `galleryWidgets` (its group, and one line on when the generator picks it) and give it at least one example in `galleryStories`. One more example per option worth showing. `tests/gallery.test.tsx` fails until this is done.
+6. Name it in `skill/reference/forms.md` and the README table (`tests/skill.test.ts` checks the first).
+7. `npm test`. Bump the minor version in `package.json` and `src/core/version.ts`, and add a `CHANGELOG.md` entry.
 
 ## Rules for the component
 
@@ -99,4 +101,4 @@ export const widgets: Record<string, WidgetComponent> = { "color-picker": ColorP
 registry: { widgets: ["color-picker"], dataSources: [], transforms: [] },
 ```
 
-Pass `widgets` to `<FtgProvider>` and use `widget: "color-picker"` in a form. A project name cannot replace one of the fourteen original built-ins (`text`, `email`, `password`, `phone`, `textarea`, `number`, `money`, `select`, `radio`, `switch`, `date`, `datetime`, `hidden`, `line-items`). If ftg later adds a built-in with the name of your widget, yours keeps working and ftg's is not used in your project until you remove yours. If several projects end up registering the same widget, move it into this package.
+Pass `widgets` to `<FtgProvider>` and use `widget: "color-picker"` in a form. To see it beside the built-ins, render `<FtgGallery stories={[…]} />` from `ftg/gallery` inside that provider with an example for it. A project name cannot replace one of the fourteen original built-ins (`text`, `email`, `password`, `phone`, `textarea`, `number`, `money`, `select`, `radio`, `switch`, `date`, `datetime`, `hidden`, `line-items`). If ftg later adds a built-in with the name of your widget, yours keeps working and ftg's is not used in your project until you remove yours. If several projects end up registering the same widget, move it into this package.

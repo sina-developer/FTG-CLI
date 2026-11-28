@@ -37,6 +37,7 @@ ftg access set <entity> --field salary --view "{entity}.{field}.view" --edit "{e
 ftg access list [entity] --json
 ftg validate --json
 ftg preview <feature> --no-open --json            # prints a URL; runs until stopped
+ftg preview --inputs --no-open --json             # a page with every input type, live
 ftg skill                                         # reinstall this skill after upgrading ftg
 ```
 

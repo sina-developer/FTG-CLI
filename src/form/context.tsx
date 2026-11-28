@@ -147,3 +147,13 @@ export function useFtg(): FtgContextValue {
   if (!value) throw new Error("ftg: <FtgForm> must be rendered inside <FtgProvider ui={ui}>.");
   return value;
 }
+
+/**
+ * The same context with more data sources, for a part of the page that brings its own choices
+ * (the input gallery). Not exported from the package: a project passes data sources to the provider.
+ */
+export function FtgDataSources(props: { dataSources: Record<string, DataSource>; children?: ReactNode }) {
+  const parent = useFtg();
+  const value = useMemo<FtgContextValue>(() => ({ ...parent, dataSources: { ...parent.dataSources, ...props.dataSources } }), [parent, props.dataSources]);
+  return <FtgContext.Provider value={value}>{props.children}</FtgContext.Provider>;
+}

@@ -3,7 +3,7 @@ import { defineConfig } from "tsup";
 
 export default defineConfig([
   {
-    entry: { index: "src/core/index.ts", form: "src/form/index.ts", table: "src/table/index.ts", testing: "src/testing/index.ts" },
+    entry: { index: "src/core/index.ts", form: "src/form/index.ts", table: "src/table/index.ts", testing: "src/testing/index.ts", gallery: "src/gallery/index.ts" },
     format: ["esm"],
     dts: true,
     clean: true,
@@ -12,9 +12,9 @@ export default defineConfig([
     esbuildOptions(options) {
       options.jsx = "automatic";
     },
-    // The form and table entries are client modules; the core entry stays importable from Server Components.
+    // The form, table and gallery entries are client modules; the core entry stays importable from Server Components.
     async onSuccess() {
-      for (const file of ["dist/form.js", "dist/table.js"]) {
+      for (const file of ["dist/form.js", "dist/table.js", "dist/gallery.js"]) {
         const code = await readFile(file, "utf8");
         if (!code.startsWith('"use client"')) await writeFile(file, `"use client";\n${code}`);
       }

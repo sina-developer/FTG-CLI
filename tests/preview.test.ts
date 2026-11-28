@@ -3,11 +3,12 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { runGenerate } from "../src/cli/actions/generate";
 import { runInit } from "../src/cli/actions/init";
-import { listPreviewable, openPreview } from "../src/cli/actions/preview";
+import { listPreviewable, openGallery, openPreview } from "../src/cli/actions/preview";
 import { loadConfig } from "../src/cli/project/config";
-import { buildFixtures, formModule, mainModule, PREVIEW, previewCss } from "../src/cli/preview/page";
+import { buildFixtures, formModule, galleryMainModule, galleryModule, mainModule, PREVIEW, previewCss } from "../src/cli/preview/page";
 import { findGlobalCss, previewAvailability, startPreview } from "../src/cli/preview/server";
 import { CliError } from "../src/cli/util/output";
+import { widgetMetas } from "../src/core";
 import { exampleForm, makeProject, repoRoot } from "./helpers";
 
 const spec = "openapi/core-api.yaml";
@@ -198,6 +199,47 @@ describe("ftg preview", () => {
       const formMain = await get(PREVIEW.main);
       expect(formMain.text).toContain("FtgForm");
       expect(formMain.text).not.toContain("createSampleApi");
+    } finally {
+      await handle.close();
+    }
+  }, 60000);
+
+  it("builds the gallery page on the package's own component, and names the widgets only the app can draw", () => {
+    const main = galleryMainModule({ ui: "/src/ftg/ftg.ui.ts" });
+    for (const part of ['import { FtgGallery } from "ftg/gallery";', 'import { FtgProvider } from "ftg/form";', 'import { ui } from "/src/ftg/ftg.ui.ts";', "Persian texts", "h(FtgGallery)"]) expect(main, part).toContain(part);
+    // Like the other preview apps, it needs no JSX compiler.
+    expect(main).not.toMatch(/<[A-Z][A-Za-z]*[\s/>]/);
+    expect(galleryModule({ kind: "gallery", title: "Input types", projectWidgets: ["acme-date"] })).toBe('export const title = "Input types";\nexport const projectWidgets = ["acme-date"];\n');
+  });
+
+  it.skipIf(!built)("serves the gallery of input types in a project that has generated nothing yet", async () => {
+    const dir = previewProject();
+    await runInit({ cwd: dir });
+    expect(listPreviewable(await loadConfig(dir))).toEqual([]);
+
+    const { handle, widgets, projectWidgets } = await openGallery({ cwd: dir, port: 4490 });
+    try {
+      expect(widgets.sort()).toEqual(widgetMetas.map((meta) => meta.name).sort());
+      expect(projectWidgets).toEqual([]);
+      const origin = handle.url.replace(PREVIEW.page, "");
+      const get = async (url: string) => {
+        const response = await fetch(`${origin}${url}`);
+        return { status: response.status, text: await response.text() };
+      };
+      expect((await get(PREVIEW.page)).text).toContain("<title>ftg preview · Input types</title>");
+      // Vite resolved the package's gallery entry from inside the project: the page can load it.
+      const main = await get(PREVIEW.main);
+      expect(main.status).toBe(200);
+      expect(main.text).toContain("FtgGallery");
+      expect(main.text).toMatch(/gallery\.js/);
+      expect(main.text).toContain("/src/ftg/ftg.ui.ts");
+      expect(main.text).not.toContain("FtgForm");
+      expect((await get(PREVIEW.form)).text).toContain("export const projectWidgets = [];");
+      expect((await get(PREVIEW.css)).text).toContain("rebeccapurple");
+
+      // The same server can go on to show a form.
+      handle.update({ kind: "inline", title: "create-user", form: await exampleForm("createUser") });
+      expect((await get(PREVIEW.main)).text).toContain("FtgForm");
     } finally {
       await handle.close();
     }

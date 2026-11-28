@@ -100,6 +100,12 @@ ftg preview create-user --no-open --json
 
 Serves one generated form or table with the project's components against a stand-in backend and prints `{ "url": … }`. It runs until stopped, so start it in the background and stop it when done.
 
+```bash
+ftg preview --inputs --no-open --json
+```
+
+Serves the gallery instead: every input type on one page, each with live examples, the request body an example would send, and the lines to write in a form file. Needs nothing generated. The result has `kind: "inputs"`, `widgets` (the names shown) and `projectWidgets` (names the project registered, which this page cannot draw). `--inputs` cannot be combined with a feature. Point a user at it when they ask what an input looks like or which one to use.
+
 ## ftg skill
 
 ```bash

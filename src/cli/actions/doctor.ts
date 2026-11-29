@@ -196,5 +196,15 @@ export async function runDoctor(options: { cwd: string }): Promise<CommandResult
   else if (warnings.length > 0) add("validate", "warn", `ftg validate passes with ${warnings.length} warning(s): ${[...new Set(warnings.map((warning) => warning.code))].join(", ")}.`, "Run `ftg validate` to read them.");
   else add("validate", "ok", "ftg validate passes.");
 
+  // ---- templates
+  const outdated = (validation.warnings as { code: string; file?: string }[]).filter((warning) => warning.code === "TEMPLATE_OUTDATED");
+  const unused = (validation.warnings as { code: string; template?: string }[]).filter((warning) => warning.code === "TEMPLATE_UNUSED");
+  const templateCount = (validation.checked as { templates?: number }).templates ?? 0;
+  if (templateCount > 0) {
+    if (outdated.length > 0) add("templates", "warn", `${String(outdated.length)} form(s) or table(s) are on an older version of their template: ${outdated.map((warning) => warning.file).join(", ")}.`, "Run `ftg template upgrade <name> --dry-run` to see what would change on each, then without --dry-run.");
+    if (unused.length > 0) add("templates-unused", "warn", `No form or table uses: ${unused.map((warning) => warning.template).join(", ")}.`, "Put it on a screen with `ftg template apply <name> --feature <feature>`, or delete the template file.");
+    if (outdated.length === 0 && unused.length === 0) add("templates", "ok", `${String(templateCount)} template(s), every one in use and every screen on the newest version.`);
+  }
+
   return done();
 }

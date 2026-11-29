@@ -43,7 +43,7 @@ describe("the skill the package ships", () => {
   });
 
   it("links only to files it brings along", () => {
-    expect(files.map((file) => file.rel)).toEqual(["SKILL.md", "reference/cli.md", "reference/forms.md", "reference/permissions.md", "reference/tables.md", "reference/wiring.md"]);
+    expect(files.map((file) => file.rel)).toEqual(["SKILL.md", "reference/cli.md", "reference/forms.md", "reference/permissions.md", "reference/tables.md", "reference/templates.md", "reference/wiring.md"]);
     for (const file of files) {
       const folder = path.posix.dirname(file.rel);
       for (const match of file.content.matchAll(/\]\(([^)#]+\.md)\)/g)) {
@@ -68,7 +68,7 @@ describe("the skill the package ships", () => {
     // Line endings follow the checkout (CRLF on Windows with autocrlf); the patterns below are written for LF.
     const cliSource = read(repoRoot, "src/cli/index.ts").replace(/\r\n/g, "\n");
     const commands = /subCommands: \{ ([^}]+) \},\n\}\);\n\nvoid runMain/.exec(cliSource)?.[1]?.split(", ") ?? [];
-    expect(commands).toEqual(["init", "create", "generate", "validate", "preview", "access", "skill", "doctor", "api"]);
+    expect(commands).toEqual(["init", "create", "generate", "validate", "preview", "access", "template", "skill", "doctor", "api"]);
     for (const command of commands) expect(everything, `command ${command}`).toMatch(new RegExp(`ftg ${command}\\b`));
 
     const known = new Set([...cliSource.matchAll(/"?([a-z][a-z-]*)"?: \{ type: "(?:string|boolean)"/g)].map((match) => match[1] as string));
@@ -106,6 +106,7 @@ describe("ftg skill", () => {
       [`${DIR}/reference/forms.md`]: "create",
       [`${DIR}/reference/permissions.md`]: "create",
       [`${DIR}/reference/tables.md`]: "create",
+      [`${DIR}/reference/templates.md`]: "create",
       [`${DIR}/reference/wiring.md`]: "create",
       [`${DIR}/.ftg-skill.json`]: "create",
     });

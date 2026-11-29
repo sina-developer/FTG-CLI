@@ -14,6 +14,8 @@ src/features/list-users/
 
 Everything about how the endpoint behaves (page parameter names, first page 0 or 1, sortable fields, filter parameters, the path to the rows and the total, the delete and update endpoints) is read from the spec into the `.api.gen.ts`. If the table asks the API for the wrong thing, fix the spec or override in `list-users.api.ts`; do not patch requests in a component.
 
+A table file that calls `fromTemplate(` instead of `defineTable(` is on a template: it lists its `columns`, `filters` and `empty` text, and its column order, features, row actions and page size come from the template. See [templates.md](templates.md) before changing those.
+
 ## The table schema
 
 ```ts

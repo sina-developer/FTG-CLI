@@ -165,7 +165,7 @@ describe("ftg generate table", () => {
 
     const validation = await runValidate({ cwd: dir });
     expect(validation.ok).toBe(true);
-    expect(validation.checked).toEqual({ entities: 1, models: 1, operations: 1, forms: 0, tables: 1, access: 0 });
+    expect(validation.checked).toEqual({ entities: 1, models: 1, operations: 1, forms: 0, tables: 1, access: 0, templates: 0 });
     // The table libraries are not in this bare fixture: said once, with the command.
     expect((result.warnings as { code: string; fix: string }[]).find((warning) => warning.code === "TABLE_DEPS_MISSING")?.fix).toBe("npm i @tanstack/react-table @tanstack/react-query nuqs");
   });
@@ -201,7 +201,7 @@ describe("ftg generate table", () => {
     expect((result.tables as unknown[]).length).toBe(1);
     const source = JSON.parse(read(dir, SOURCE));
     expect(Object.keys(source.operations)).toEqual(["createUser", "updateUser", "listUsers"]);
-    expect((await runValidate({ cwd: dir })).checked).toEqual({ entities: 1, models: 1, operations: 3, forms: 2, tables: 1, access: 0 });
+    expect((await runValidate({ cwd: dir })).checked).toEqual({ entities: 1, models: 1, operations: 3, forms: 2, tables: 1, access: 0, templates: 0 });
 
     // Adding a form later keeps the table recorded, and the other way round.
     const later = await runGenerate({ cwd: dir, from: spec, operations: ["createUser"], tests: false });

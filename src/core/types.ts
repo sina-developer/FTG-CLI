@@ -229,6 +229,8 @@ export type FormDef = {
   sections: SectionView[];
   rules?: Rule[];
   submit: { label: Message };
+  /** Set by `fromTemplate`: the template this form is arranged by, and the version it was written for. */
+  template?: { name: string; version: number };
 };
 
 /**

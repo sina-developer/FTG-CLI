@@ -4,6 +4,7 @@ import { z } from "zod";
 import { cellMetaByName } from "../../cells/metas";
 import type { QueryDef, TableDef } from "../../core/table-types";
 import { accessKeys, declaresAccess, type AccessDef } from "../../core/access";
+import { latestVersion, templateRecord } from "../../core/template";
 import { builtinTransforms } from "../../core/transforms";
 import { tableFeatureMetaByName } from "../../table-features/metas";
 import type { Condition, FieldDef, FieldView, FormDef, ModelDef, OperationDef } from "../../core/types";
@@ -19,6 +20,7 @@ import { waitForWriters } from "../write";
 import { readOptionsFile } from "../gen/options";
 import { accessSchema, discoverEntities, fullUpdateWarnings, readIndex, requiredFieldWarnings } from "./access";
 import type { SourceFile } from "./generate";
+import { loadTemplates, templateFileProblems } from "./template";
 
 const message = z.object({ key: z.string().min(1), default: z.string() });
 
@@ -272,6 +274,8 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
   const tableFeatures = new Set([...Object.keys(tableFeatureMetaByName), ...(config.registry?.tableFeatures ?? [])]);
   const actionNames = new Set(config.registry?.actions ?? []);
   const formIds = new Map<string, string>();
+  /** Templates some form or table is arranged by. */
+  const templatesInUse = new Set<string>();
 
   // Generated files must be exactly what ftg wrote.
   for (const sourceFile of sourceFiles) {
@@ -329,6 +333,23 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
       if (fn) {
         errors.push({ ...where, code: "NOT_SERIALIZABLE", message: `"${exportName}" contains a function at ${fn}.`, fix: "Register the function (transform, data source, action) and reference it by name." });
         continue;
+      }
+
+      // A form or table arranged by a template: what does not fit, and whether the template has moved on.
+      const used = templateRecord(value);
+      if (used) {
+        templatesInUse.add(used.template?.name);
+        for (const { severity, ...problem } of used.problems) (severity === "error" ? errors : warnings).push({ ...where, ...problem });
+        const newest = latestVersion(used.template);
+        if (used.use.version < newest && used.template.versions?.[used.use.version]) {
+          warnings.push({
+            ...where,
+            code: "TEMPLATE_OUTDATED",
+            template: used.template.name,
+            message: `"${exportName}" is on version ${String(used.use.version)} of the "${used.template.name}" template; the newest is ${String(newest)}.`,
+            fix: `See what would change here with \`ftg template upgrade ${used.template.name} --dry-run\`, then run it without --dry-run.`,
+          });
+        }
       }
 
       if (name.endsWith(".model.ts")) {
@@ -769,10 +790,22 @@ export async function runValidate(options: { cwd: string }): Promise<ValidateRes
     }
   }
 
+  // The template files themselves.
+  const found = await loadTemplates(loaded);
+  errors.push(...found.problems);
+  const about = templateFileProblems(found.templates, { widgets, cells, features: tableFeatures });
+  errors.push(...about.errors);
+  warnings.push(...about.warnings);
+  for (const entry of found.templates) {
+    if (typeof entry.template?.name === "string" && !templatesInUse.has(entry.template.name)) {
+      warnings.push({ code: "TEMPLATE_UNUSED", file: entry.rel, template: entry.template.name, message: `No form or table uses the "${entry.template.name}" template.`, fix: `Put it on a screen with \`ftg template apply ${entry.template.name} --feature <feature>\`, or delete the file.` });
+    }
+  }
+
   return {
     ok: errors.length === 0,
     command: "validate",
-    checked: { entities: sourceFiles.length, models: modelCount, operations: operationCount, forms: formCount, tables: tableCount, access: accessCount },
+    checked: { entities: sourceFiles.length, models: modelCount, operations: operationCount, forms: formCount, tables: tableCount, access: accessCount, templates: found.templates.length },
     errors,
     warnings,
   };

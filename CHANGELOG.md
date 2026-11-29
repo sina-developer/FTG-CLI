@@ -2,6 +2,29 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.15.0
+
+Templates: one arrangement for many forms or tables. Additive: a project without templates behaves as before, and a form or table that uses one is an ordinary schema to the engines.
+
+- **`defineTemplate` and `fromTemplate`** (from `ftg`). A template (`src/ftg/templates/<name>.template.ts`) holds what screens share: a form's layout, sections and rules; a table's column order, features, row actions, page size, density and sort. A screen that uses it keeps its own fields or columns and names the template, a version, and its parameters.
+- **Parameters** with types: one field (`kind: "field"`, with the `type` and `format` the field must have), several (`"fields"`), or a value (`"value"`: a route, a number, a switch, with `default` and `choices`). `optional` ones may be left out, and what needs them is then left out too: a row action without its route, a rule without its field.
+- **Places**: `{ param: "title", span: 2 }` puts the field a parameter names with settings on it; `{ rest: true }` takes the fields no parameter named, optionally only those of a type, widget or cell. A form never loses a field; a table hides the columns a template has no place for.
+- **A table takes only what its API can do**: a feature the endpoint cannot support, a delete action without a `DELETE` endpoint and a sort the API does not offer are left out, not errors.
+- **Overrides** per screen, which win over the template: layout, section titles, fields and added rules for a form; columns, features, row actions, page size, density and sort for a table.
+- **Versions.** A template keeps numbered versions and each screen names one. `ftg template upgrade <name>` shows what changes on each screen and moves the ones that fit; a screen that cannot answer what a new version asks stays where it is.
+- **Commands**: `ftg template list`, `extract` (make a template from screens that look alike: shared fields become parameters, a route that differs becomes a value parameter), `apply`, `upgrade`, `detach` (back to a schema of its own that draws the same). All take `--json`; the ones that write take `--dry-run`.
+- **`ftg validate`** checks template files and every screen on one, each problem with its fix: `TEMPLATE_PARAM_MISSING`, `TEMPLATE_PARAM_TYPE` (with the fields that would fit), `TEMPLATE_PARAM_FIELD_UNKNOWN`, `TEMPLATE_VERSION_UNKNOWN`, `TEMPLATE_OUTDATED`, `TEMPLATE_UNUSED` and more. A usage that does not fit still draws every field. `ftg doctor` lists screens on an old version and templates nothing uses.
+- `defineFieldPreset` and `defineColumnPreset`: typed constants for one field's or column's settings, spread into a view.
+- `FormDef` and `TableDef` gain an optional `template: { name, version }`, set by `fromTemplate`.
+- The guide is [docs/templates.md](docs/templates.md).
+
+The AI skill:
+
+- A new reference, `reference/templates.md`: how to recognise a screen on a template, which request needs which command, the shapes, the results.
+- `SKILL.md` gains "Work with the fewest steps": which command answers a question about the project so files need not be read, batching, and when to stop.
+
+485 tests pass.
+
 ## 0.14.0
 
 Permissions, further, and three commands that look at a project as a whole. Additive: a project that uses none of it behaves as before.

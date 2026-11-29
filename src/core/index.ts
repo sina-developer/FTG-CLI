@@ -2,6 +2,7 @@ export * from "./types";
 export * from "./table-types";
 export * from "./define";
 export * from "./access";
+export * from "./template";
 export * from "./transforms";
 export { initialValues } from "./form-values";
 export * from "./normalize";

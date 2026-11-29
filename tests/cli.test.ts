@@ -248,7 +248,7 @@ describe("ftg generate form", () => {
 
     const validation = await runValidate({ cwd: dir });
     expect(validation.ok).toBe(true);
-    expect(validation.checked).toEqual({ entities: 1, models: 1, operations: 1, forms: 1, tables: 0, access: 0 });
+    expect(validation.checked).toEqual({ entities: 1, models: 1, operations: 1, forms: 1, tables: 0, access: 0, templates: 0 });
     // The relation needs a data source the project has not registered yet: reported, not fatal.
     expect(validation.warnings.map((warning) => warning.code)).toEqual(["DATA_SOURCE_UNREGISTERED"]);
   });
@@ -318,7 +318,7 @@ describe("ftg generate form", () => {
     expect(api).toContain('{ kind: "nestedId", field: "countryId", from: "country", idKey: "id" }');
     const source = JSON.parse(read(dir, SOURCE));
     expect(Object.keys(source.operations)).toEqual(["createUser", "updateUser"]);
-    expect((await runValidate({ cwd: dir })).checked).toEqual({ entities: 1, models: 1, operations: 2, forms: 2, tables: 0, access: 0 });
+    expect((await runValidate({ cwd: dir })).checked).toEqual({ entities: 1, models: 1, operations: 2, forms: 2, tables: 0, access: 0, templates: 0 });
   });
 
   it("replaces an untouched file silently and never a hand-edited one without a decision", async () => {

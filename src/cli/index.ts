@@ -8,6 +8,8 @@ import { runGenerate } from "./actions/generate";
 import { runInit, WHY_SHADCN } from "./actions/init";
 import { runApiDiff } from "./actions/api-diff";
 import { runDoctor } from "./actions/doctor";
+import { runTemplateApply, runTemplateDetach, runTemplateExtract, runTemplateList, runTemplateUpgrade, type ParamQuestion } from "./actions/template";
+import type { ParamValue } from "../core/template";
 import { listPreviewable, openGallery, openPreview } from "./actions/preview";
 import { runSkill } from "./actions/skill";
 import { runValidate } from "./actions/validate";
@@ -654,9 +656,200 @@ const api = defineCommand({
   subCommands: { diff: apiDiff },
 });
 
+// ---- templates
+
+/** `a=1,b=x,y,c=2` → ["a=1", "b=x,y", "c=2"]: a piece without `=` continues the list before it. */
+function splitParams(value: string | undefined): string[] {
+  const out: string[] = [];
+  for (const piece of (value ?? "").split(",").map((entry) => entry.trim()).filter(Boolean)) {
+    if (piece.includes("=") || out.length === 0) out.push(piece);
+    else out[out.length - 1] = `${out[out.length - 1] as string},${piece}`;
+  }
+  return out;
+}
+
+const namesOf = (value: string | undefined) => (value ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+
+/** Asks for a parameter the command line did not give. Only in a terminal. */
+const askParam = async (question: ParamQuestion): Promise<ParamValue | undefined> => {
+  const what = `${question.feature}: which ${question.def.kind === "value" ? "value" : question.def.kind === "fields" ? "fields" : "field"} is "${question.param}"${question.def.description ? ` (${question.def.description})` : ""}?`;
+  if (question.def.kind === "fields") {
+    if (question.candidates.length === 0) return undefined;
+    const picked = await p.multiselect({ message: what, options: question.candidates.map((name) => ({ value: name, label: name })), required: !question.def.optional });
+    return p.isCancel(picked) ? undefined : (picked as string[]);
+  }
+  if (question.candidates.length > 0) {
+    const picked = await p.select({ message: what, options: question.candidates.map((name) => ({ value: name, label: name })) });
+    if (p.isCancel(picked)) return undefined;
+    return question.def.kind === "value" && question.def.type === "number" ? Number(picked) : (picked as string);
+  }
+  if (question.def.kind !== "value") return undefined;
+  if (question.def.type === "boolean") {
+    const yes = await p.confirm({ message: what });
+    return p.isCancel(yes) ? undefined : yes;
+  }
+  const typed = await p.text({ message: what });
+  if (p.isCancel(typed)) return undefined;
+  return question.def.type === "number" ? Number(typed) : typed;
+};
+
+function printChanges(changes: string[], indent = "    ") {
+  if (changes.length === 0) console.log(`${indent}draws the same as before`);
+  for (const change of changes) console.log(`${indent}${change}`);
+}
+
+function printLeftOut(leftOut: { what: string; name: string; reason: string }[] | undefined, indent = "    ") {
+  for (const entry of leftOut ?? []) console.log(`${indent}${styleText("dim", `not here: ${entry.what} "${entry.name}" (${entry.reason})`)}`);
+}
+
+const templateList = defineCommand({
+  meta: { name: "list", description: "Every template with its versions and parameters, and the forms and tables that use it" },
+  args: common,
+  run: ({ args }) =>
+    runCommand(
+      args.json,
+      () => runTemplateList({ cwd: cwdOf(args) }),
+      (result) => {
+        const templates = result.templates as { name: string; kind: string; file: string; description?: string; versions: number[]; latest: number; params: Record<string, { kind: string; type?: string | string[]; optional?: boolean }>; usages: { feature: string; version: number; outdated: boolean; overrides: string[] }[]; unusedVersions: number[] }[];
+        printProblems(result.errors as Problem[], styleText("red", "✖"));
+        if (templates.length === 0) console.log("No templates yet. Make one from screens that look alike: ftg template extract <feature> <feature> --name <name>");
+        for (const template of templates) {
+          console.log(`\n${styleText("bold", template.name)}  ${template.kind}, version${template.versions.length > 1 ? "s" : ""} ${template.versions.join(", ")}  ${styleText("dim", template.file)}`);
+          if (template.description) console.log(`  ${template.description}`);
+          const params = Object.entries(template.params);
+          if (params.length > 0) console.log(`  asks for: ${params.map(([name, def]) => `${name}${def.optional ? "?" : ""} (${def.kind}${def.type ? `: ${[def.type].flat().join(" or ")}` : ""})`).join(", ")}`);
+          for (const usage of template.usages) {
+            console.log(`  ${usage.outdated ? styleText("yellow", "!") : styleText("green", "✔")} ${usage.feature}  on version ${String(usage.version)}${usage.outdated ? `, newest is ${String(template.latest)}` : ""}${usage.overrides.length > 0 ? `, overrides ${usage.overrides.join(", ")}` : ""}`);
+          }
+          if (template.usages.length === 0) console.log(`  ${styleText("yellow", "!")} not used by any ${template.kind}`);
+          if (template.unusedVersions.length > 0) console.log(`  ${styleText("dim", `version ${template.unusedVersions.join(", ")}: no screen is on it any more, its block can be deleted`)}`);
+        }
+        const plain = result.plain as { forms: string[]; tables: string[] };
+        console.log(`\nNot arranged by a template: ${String(plain.forms.length)} form(s), ${String(plain.tables.length)} table(s).`);
+      },
+    ),
+});
+
+const templateExtract = defineCommand({
+  meta: { name: "extract", description: "Make a template from forms (or tables) that look alike: what they share becomes the template, the fields they share become its parameters. The screens are not changed" },
+  args: {
+    ...common,
+    ...dryRun,
+    feature: { type: "positional", required: false, description: "Features to compare, all forms or all tables: create-post update-post (or --features a,b)" },
+    features: { type: "string", description: "The same, comma-separated" },
+    name: { type: "string", description: "Name of the template, kebab-case: crud-list" },
+    params: { type: "string", description: "Fields that become parameters, comma-separated. Default: the fields every screen has" },
+    description: { type: "string", description: "One line on what the template is for" },
+  },
+  run: ({ args }) =>
+    runCommand(
+      args.json,
+      () => runTemplateExtract({ cwd: cwdOf(args), features: [...new Set([...((args._ as string[] | undefined) ?? []), ...namesOf(args.features)])], name: args.name, params: args.params ? namesOf(args.params) : undefined, description: args.description, dryRun: args["dry-run"] }),
+      (result) => {
+        printFiles(result);
+        const template = result.template as { versions: Record<number, { params?: Record<string, { kind: string; type?: string }> }> };
+        const params = Object.entries(template.versions[1]?.params ?? {});
+        console.log(`\n${styleText("bold", result.name as string)}: a ${result.kind as string} template with ${params.length === 0 ? "no parameters" : `${String(params.length)} parameter(s): ${params.map(([name, def]) => `${name} (${def.kind}${def.type ? `: ${def.type}` : ""})`).join(", ")}`}.`);
+        for (const note of result.notes as string[]) console.log(`${styleText("yellow", "!")} ${note}`);
+        console.log("\nPut it on the screens it came from:");
+        for (const usage of result.usages as { command: string }[]) console.log(`  ${usage.command}`);
+        if (result.dryRun) console.log("\nDry run: nothing was written.");
+      },
+    ),
+});
+
+const templateApply = defineCommand({
+  meta: { name: "apply", description: "Put a template on forms or tables: each file keeps its own fields and names the template, a version and its parameters" },
+  args: {
+    ...common,
+    ...dryRun,
+    name: { type: "positional", required: false, description: "Template name" },
+    feature: { type: "string", description: "Feature(s) to put it on, comma-separated" },
+    param: { type: "string", description: "Parameters: title=name,status=state. For one feature only: create-post:title=name. A list of fields: amounts=net,tax" },
+    version: { type: "string", description: "Version of the template (default: the newest)" },
+  },
+  run: ({ args }) =>
+    runCommand(
+      args.json,
+      () => {
+        if (!args.name) throw missingFlag("name", "which template (ftg template list shows them), as the first word after apply");
+        return runTemplateApply({ cwd: cwdOf(args), name: args.name, features: namesOf(args.feature), params: splitParams(args.param), version: args.version ? Number(args.version) : undefined, dryRun: args["dry-run"], ask: isInteractive(args.json) ? askParam : undefined });
+      },
+      (result) => {
+        printProblems(result.errors as Problem[], styleText("red", "✖"));
+        printProblems(result.warnings as Problem[], styleText("yellow", "!"));
+        for (const screen of (result.screens ?? []) as { feature: string; params: Record<string, unknown>; matchedByName: string[]; changes: string[]; leftOut: { what: string; name: string; reason: string }[] }[]) {
+          console.log(`\n${styleText("bold", screen.feature)}  ${Object.entries(screen.params).map(([name, value]) => `${name}=${String(value)}`).join(" ")}`);
+          printChanges(screen.changes);
+          printLeftOut(screen.leftOut);
+        }
+        printFiles(result);
+        if (!result.ok) console.log("\nNothing was written.");
+        else if (result.dryRun) console.log("\nDry run: nothing was written.");
+      },
+    ),
+});
+
+const templateUpgrade = defineCommand({
+  meta: { name: "upgrade", description: "Move the screens of a template to its newest version, showing what changes on each one first (--dry-run only shows)" },
+  args: {
+    ...common,
+    ...dryRun,
+    name: { type: "positional", required: false, description: "Template name" },
+    feature: { type: "string", description: "Only these feature(s), comma-separated (default: every screen on the template)" },
+    to: { type: "string", description: "Version to move to (default: the newest)" },
+    param: { type: "string", description: "Parameters the new version asks for: title=name, or create-post:title=name for one feature" },
+  },
+  run: ({ args }) =>
+    runCommand(
+      args.json,
+      () => {
+        if (!args.name) throw missingFlag("name", "which template (ftg template list shows them), as the first word after upgrade");
+        return runTemplateUpgrade({ cwd: cwdOf(args), name: args.name, features: namesOf(args.feature), to: args.to ? Number(args.to) : undefined, params: splitParams(args.param), dryRun: args["dry-run"], ask: isInteractive(args.json) ? askParam : undefined });
+      },
+      (result) => {
+        if (result.changes) console.log(`Version ${String(result.to)}: ${result.changes as string}`);
+        const usages = result.usages as { feature: string; from: number; to: number; status: string; changes: string[]; leftOut?: { what: string; name: string; reason: string }[]; problems?: Problem[] }[];
+        if (usages.length === 0) console.log("No form or table uses this template.");
+        for (const usage of usages) {
+          const mark = usage.status === "blocked" ? styleText("red", "✖") : usage.status === "current" ? styleText("dim", "·") : styleText("green", "✔");
+          console.log(`\n${mark} ${styleText("bold", usage.feature)}  ${usage.status === "current" ? `already on version ${String(usage.to)}` : `version ${String(usage.from)} → ${String(usage.to)}${usage.status === "blocked" ? ": does not fit, left on its version" : ""}`}`);
+          printProblems(usage.problems, "   ");
+          if (usage.status !== "current") printChanges(usage.changes);
+          printLeftOut(usage.leftOut);
+        }
+        const unused = result.unusedVersions as number[];
+        if (unused.length > 0 && !result.dryRun) console.log(`\nNo screen is on version ${unused.join(", ")} any more: its block can be deleted from the template file.`);
+        if (result.dryRun) console.log("\nDry run: nothing was written.");
+      },
+    ),
+});
+
+const templateDetach = defineCommand({
+  meta: { name: "detach", description: "Take a form or table off its template: the file becomes a schema of its own that draws exactly what it drew" },
+  args: { ...common, ...dryRun, feature: { type: "string", description: "Feature(s), comma-separated" } },
+  run: ({ args }) =>
+    runCommand(
+      args.json,
+      () => runTemplateDetach({ cwd: cwdOf(args), features: namesOf(args.feature), dryRun: args["dry-run"] }),
+      (result) => {
+        for (const screen of result.screens as { feature: string; status: string; template?: string }[]) {
+          console.log(screen.status === "plain" ? `${styleText("dim", "·")} ${screen.feature} is not on a template` : `${styleText("green", "✔")} ${screen.feature} is off "${screen.template as string}"`);
+        }
+        printFiles(result);
+        if (result.dryRun) console.log("\nDry run: nothing was written.");
+      },
+    ),
+});
+
+const template = defineCommand({
+  meta: { name: "template", description: "Templates: one arrangement for many forms or tables. Make one from screens that look alike, put it on others, move them when it changes" },
+  subCommands: { list: templateList, extract: templateExtract, apply: templateApply, upgrade: templateUpgrade, detach: templateDetach },
+});
+
 const main = defineCommand({
   meta: { name: "ftg", version: FTG_VERSION, description: "Schema-driven forms from your OpenAPI spec" },
-  subCommands: { init, create, generate, validate, preview, access, skill, doctor, api },
+  subCommands: { init, create, generate, validate, preview, access, template, skill, doctor, api },
 });
 
 void runMain(main);

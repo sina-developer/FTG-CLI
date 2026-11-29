@@ -367,7 +367,7 @@ The mode is declared per table; there is no automatic switch.
 - Tree data: nested children in the response, or lazy children fetched by parent ID on expand (conventions support required). With server pagination, only root rows are paginated.
 - Selecting a parent selects its loaded children; the rule is documented and tested.
 
-**Built in ftg 0.4.0** (table stage 2): client grouping by one column with counts and aggregates per group, tree rows from nested children or a parent field (in the browser), aggregates per column in a totals row, and expandable row details. The group column is in the URL. Not built yet: server grouping, lazy children, grouping by several columns, and keeping which groups, parents and details are open in the URL.
+**Built in ftg 0.4.0** (table stage 2): client grouping by one column with counts and aggregates per group, tree rows from nested children or a parent field (in the browser), aggregates per column in a totals row, and expandable row details. The group column is in the URL. Since 0.13.0: lazy children, grouping by several columns, and which groups, parents and details are open kept in the URL. Not built yet: grouping worked out by the server.
 
 ### Export
 
@@ -497,6 +497,8 @@ Users type in their own script, so input is normalized in `data-core` before val
 ## Templates
 
 Templates are project-level: they live in the project repo, are versioned in git and managed by the CLI. `@ftg/*` ships engines, widgets and generic field presets, never templates.
+
+**Built in ftg 0.15.0.** How they work, with every command and error, is in [templates.md](templates.md). Two things differ from the outline below: a template file keeps every version still in use, so a screen pinned to an old one keeps drawing it until `ftg template upgrade` moves it; and a preset is a typed constant spread into a view, with no command of its own.
 
 | Kind         | Size                      | Example                                                                     |
 | ------------ | ------------------------- | --------------------------------------------------------------------------- |

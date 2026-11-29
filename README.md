@@ -514,6 +514,46 @@ Rules can only narrow, and when in doubt the answer is no: rules without an adap
 
 `ftg validate` also fails on a rule that matches no field or endpoint (after an API rename the field it protected would be open), a malformed requirement, an access file the app does not load (`ftg access sync` repairs the index), and, when `registry.permissionKeys` in `ftg.config.ts` lists your backend's keys, any key outside that list.
 
+## Templates
+
+When several screens are arranged the same way (every list page has the same tools and row actions, every settings form starts with a name), the arrangement can be written once. A **template** holds what the screens share; each screen keeps what is its own (its fields, labels, endpoint) and says which of its fields play the parts the template asks for.
+
+```bash
+npx ftg template extract list-posts list-customers --name crud-list
+```
+
+compares the two tables and writes `src/ftg/templates/crud-list.template.ts`: the tools, row actions and page size they share, the columns they share as **parameters** (`title`, `status`), and what differs only by a value (the route of the Edit action) as a parameter too. No screen is changed yet; the command prints how to put the template on each:
+
+```bash
+npx ftg template apply crud-list --feature list-posts,list-customers
+```
+
+A table on a template looks like this. It is an ordinary table to everything else (the engine, `ftg validate`, permissions, tests):
+
+```ts
+export const listPostsTable = fromTemplate(crudListTemplate, {
+  version: 1,
+  id: "post.list",
+  model: postModel,
+  query: listPostsApi,
+  params: { title: "title", status: "status", editTo: "/posts/{id}/edit" },
+  columns: [ /* its own columns, with headers and choices */ ],
+  filters: [ /* … */ ],
+  empty: { title: { key: "post.list.empty", default: "No posts found" } },
+  overrides: { pageSize: 50 },            // what this one table does differently
+});
+```
+
+- **Change every screen:** edit the template file.
+- **Change one screen:** `overrides` in its file.
+- **A change that could break a screen** (a new required parameter, another layout): add it as the next version in the template file. Screens stay on their version until `ftg template upgrade crud-list` moves them, showing what changes on each one first (`--dry-run` only shows).
+- **Leave:** `ftg template detach --feature list-posts` turns the file back into a table of its own that draws the same.
+- `ftg template list` shows every template, who is on which version, and which screens are on none.
+
+A table takes from a template only what its own API can do: a Delete action where there is a `DELETE` endpoint, grouping where the list can be grouped. A parameter can be optional, and what needs it is left out where it is not given. So one template serves entities that differ.
+
+Writing a template by hand, parameters, places, versions, every error and its fix: [docs/templates.md](docs/templates.md).
+
 ## Checking a project
 
 ```bash

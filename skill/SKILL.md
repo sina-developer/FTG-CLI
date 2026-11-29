@@ -1,6 +1,6 @@
 ---
 name: ftg
-description: Work with ftg, the schema-driven forms and tables library for React that generates from an OpenAPI spec. Use whenever the project has an ftg.config.ts or imports from "ftg", "ftg/form" or "ftg/table", and the task is to add, change, wire, test or debug a form, a table, a list page, an edit page, invoice-style lines, table features (search, filters, pagination, grouping, tree, pivot, row editing), field permissions, or anything in *.form.ts, *.table.ts, *.model.ts, *.api.ts or *.access.ts.
+description: Work with ftg, the schema-driven forms and tables library for React that generates from an OpenAPI spec. Use whenever the project has an ftg.config.ts or imports from "ftg", "ftg/form" or "ftg/table", and the task is to add, change, wire, test or debug a form, a table, a list page, an edit page, invoice-style lines, table features (search, filters, pagination, grouping, tree, pivot, row editing), field permissions, templates that keep several forms or list pages arranged alike, or anything in *.form.ts, *.table.ts, *.model.ts, *.api.ts, *.access.ts or *.template.ts.
 ---
 
 # Working with ftg
@@ -17,6 +17,25 @@ ftg turns an OpenAPI spec into forms and tables. A CLI reads the spec and writes
 6. **Respect the folders.** A form or table is its own feature (`src/features/<feature>/`), a model belongs to its entity (`src/entities/<entity>/`), and `src/ftg/` holds only shared wiring. Never put domain code under `src/ftg/`. Read the real paths from `ftg.config.ts` (`paths`, `root`). The structure itself is described in `docs/Front-Structure.md` of the ftg package.
 7. **Do not invent what the API cannot do.** A table offers a sort, a filter, grouping or row editing only when the spec supports it; the CLI refuses otherwise and says why. Report that to the user instead of working around it.
 8. **Permissions here shape the screen only.** Say so when you add them; the server must enforce the same rules.
+9. **A file that calls `fromTemplate(` is on a template.** Its fields are its own; its layout, sections, tools and row actions come from the template. Change those under `overrides` (this screen) or in the template file (every screen), never by adding them beside `fields`. See [reference/templates.md](reference/templates.md).
+
+## Work with the fewest steps
+
+The CLI already knows the project. Ask it before reading files, and let one command do what ten edits would.
+
+| To learn | Run, not read |
+| --- | --- |
+| Is the project set up, wired and up to date | `ftg doctor --json` (one call; it runs validate too) |
+| Which forms and tables exist, which are on a template | `ftg template list --json` (`plain` lists the rest) |
+| What a generation would write, and under which names | the same command with `--dry-run --json` |
+| What is limited by permissions, and what can be named | `ftg access list --json` |
+| What the spec changed since generation | `ftg api diff --json` |
+
+- **Batch.** Pass every operation in one `ftg generate` (`--operation createUser,updateUser`), every feature in one `ftg template apply`. Validate once, after the batch.
+- **Read results, not generated code.** The JSON result names every file, component and export. Never open a `*.gen.ts` to learn a field: read the form or table file, which lists them.
+- **Edit one file.** A request about how a screen looks is one edit in its `.form.ts` / `.table.ts`. If you are about to make the same edit in a third screen, the project wants a template: say so, and offer `ftg template extract`.
+- **Every error carries its `fix`.** Apply it before investigating. `TABLE_FEATURE_UNAVAILABLE` and the like are facts about the API: report them, do not work around them.
+- **Stop when validate passes and the project's type check and tests pass.** Do not re-read files to confirm what the result JSON already said.
 
 ## The loop
 
@@ -35,6 +54,10 @@ ftg generate form  --from <spec> --operation createUser,updateUser [--layout two
 ftg generate table --from <spec> --operation listUsers [--features search+filters+pagination] --json
 ftg access set <entity> --field salary --view "{entity}.{field}.view" --edit "{entity}.{field}.edit" --json
 ftg access list [entity] --json
+ftg template list --json                          # templates, the screens on each, and the screens on none
+ftg template extract <feature> <feature> --name crud-list --json   # make one from screens that look alike
+ftg template apply crud-list --feature list-users [--param title=name] --json
+ftg template upgrade crud-list --dry-run --json   # what a new version changes on each screen
 ftg validate --json
 ftg doctor --json                                 # setup, wiring, stale specs: each problem with its fix
 ftg api diff --json                               # what changed in the spec since generation; writes nothing
@@ -55,11 +78,12 @@ src/ftg/ftg.ui.ts                  the UI kit injection (shadcn/ui components by
 src/ftg/registry/index.ts          project widgets and data sources, by name
 src/ftg/apis/<api>/conventions.ts  how that backend reports validation errors
 src/ftg/access.gen.ts              index of access files (generated)
+src/ftg/templates/<name>.template.ts   arrangements shared by several forms or tables
 src/entities/<entity>/model/       <entity>.model.gen.ts, <entity>.model.ts, <entity>.access.ts
 src/features/<feature>/
   api/<feature>.api.gen.ts         endpoint contract. Never edit
   api/<feature>.api.ts             your overrides of it
-  model/<feature>.form.ts          or <feature>.table.ts: the schema. Yours to edit
+  model/<feature>.form.ts          or <feature>.table.ts: the schema (defineForm/defineTable, or fromTemplate). Yours to edit
   ui/<feature>-form.tsx            thin component; .test.tsx beside it
   index.ts                         exports the component and the schema
 src/messages/<locale>.json         labels by key
@@ -107,6 +131,7 @@ Provider props, the API client contract, data sources, row actions, translations
 | Change fields, layout, labels, widgets; lines in a form (invoice lines); conditional fields; what a PATCH form sends | [reference/forms.md](reference/forms.md) |
 | Choose table features; columns and cells; totals, grouping, tree, pivot; row actions; editing rows | [reference/tables.md](reference/tables.md) |
 | Limit who sees or changes a field, an endpoint or an action; per-user keys at runtime | [reference/permissions.md](reference/permissions.md) |
+| Keep several forms or list pages arranged alike; change all of them at once; a file that calls `fromTemplate` | [reference/templates.md](reference/templates.md) |
 
 ## When something is wrong
 
@@ -118,6 +143,7 @@ Provider props, the API client contract, data sources, row actions, translations
 - A dropdown with no choices: its data source is not loaded. `OPTIONS_NOT_WIRED` means the provider lacks `options={options}`; `DATA_SOURCES_TO_REGISTER` names the ones to write by hand ([reference/wiring.md](reference/wiring.md)).
 - Next.js says "uncached data was accessed outside of `<Suspense>`": the app has `cacheComponents` on. Read `params` in a Server Component under `<Suspense>` and pass the ID to the form ([reference/wiring.md](reference/wiring.md)).
 - The spec is the problem (no `operationId`, an inline or union request body, sort fields not listed, `$ref`s into other files): the rules a spec must follow are in `docs/openapi-backend-rules.md` of the ftg package (`node_modules/ftg/docs/`). The error names the section; pass it on to whoever owns the API instead of patching around it.
+- `TEMPLATE_…` errors: the screen and its template do not fit. The `fix` lists the fields that would; `TEMPLATE_OUTDATED` means `ftg template upgrade <name> --dry-run --json` ([reference/templates.md](reference/templates.md)).
 - A field or column the user asked for is not there: it is not in the spec's schema for that operation. Do not add it to a `*.gen.ts`; tell the user, or override in the `.model.ts` / `.api.ts` beside it if the spec is known to be behind.
 
 ## Do not
@@ -126,3 +152,4 @@ Provider props, the API client contract, data sources, row actions, translations
 - Do not import a UI kit component inside a schema, or shadcn components directly inside ftg wiring; everything goes through `ftg.ui.ts`.
 - Do not regenerate with `--on-conflict replace` over a file the user edited unless they asked.
 - Do not turn a warning off by deleting the rule or the field it is about.
+- Do not copy one screen's arrangement into another by hand when the project has a template for it, and do not paste a template's content into a screen.

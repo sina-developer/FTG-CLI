@@ -49,6 +49,8 @@ function corePath(): string {
  * project's tsconfig import aliases (`@/…`) resolve too.
  */
 export async function importProjectModule(file: string, projectRoot?: string): Promise<Record<string, unknown>> {
+  // A screen that does not fit its template says so in the console while an app runs. Here the command that loads it reports the same thing, with the file.
+  process.env.FTG_QUIET ??= "1";
   const aliases = projectRoot ? Object.fromEntries(tsAliases(projectRoot).map((alias) => [alias.prefix, alias.dir])) : {};
   const jiti = createJiti(file, {
     alias: { ...aliases, ...projectImportAliases(), [PACKAGE_NAME]: corePath() },

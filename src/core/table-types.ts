@@ -165,4 +165,6 @@ export type TableDef = {
    * field is edited in the grid when a column shows it, and sent as the row has it otherwise.
    */
   edit?: { operation: OperationDef; fields: FieldView[] };
+  /** Set by `fromTemplate`: the template this table is arranged by, and the version it was written for. */
+  template?: { name: string; version: number };
 };

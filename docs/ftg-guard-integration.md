@@ -503,11 +503,11 @@ Guard changes and the FTG adapter interface need core maintainer approval. Each 
 - [x] Details view: denied fields hidden.
 - [x] Update method: PATCH recommended; PUT only with `ignoresUnauthorizedFields`.
 
-## Implementation status (ftg 0.3.0)
+## Implementation status
 
-The first working version is in the `ftg` package. It follows this doc's rules (deny by default, restrictive combination, adapter boundary, UI only) and differs in where declarations live.
+Permissions are in the `ftg` package since 0.3.0, and went further in 0.7.0 and 0.14.0. The package follows this doc's rules (deny by default, restrictive combination, adapter boundary, UI only) and differs in where declarations live.
 
-| Topic | In this doc | Built in 0.3.0 |
+| Topic | In this doc | Built |
 | --- | --- | --- |
 | Where rules live | `permission` on each surface of each schema | **One access file per entity** (`<entity>.access.ts`, `defineAccess`), applied to every form and table of that entity by name. A rule is written once, and forms and tables are never edited. |
 | Adapter | `useEvaluate(req)`, `useStatus()`, `scopeKey()`, `onContextChange`, `catalogKeys` | `useStatus()` and `useCheck()` (a key → boolean function); ftg evaluates `all` / `any` itself. `createPermissionStore()` covers keys fetched per user. |
@@ -519,4 +519,5 @@ The first working version is in the `ftg` package. It follows this doc's rules (
 | Sections, tabs, slots, details view | Own declarations | **Built in 0.14.0** in the entity's access file: `sections` (by section id, for every form or one) and `slots` (the named row details of a table). A hidden section is not drawn in a grid, tabs or a wizard, and its fields are neither validated nor sent. |
 | Scope key, cache clearing on context change | Specified | **Built in 0.14.0.** The adapter's optional `useScope()` (the store's `set(keys, scope)` / `setScope`) is part of every table query key. On a change, queries of the old scope are cancelled and removed, tables start over (selection, drafts, what is open), and forms read their record again and drop what was typed. Late responses belong to the removed queries. Not built: policy revisions. |
 | Strict mode | `guard: { strict: true }`; `public: true` per surface | **Built in 0.14.0** as `access: { strict: true }` in `ftg.config.ts`. `ftg validate` fails (`ACCESS_UNDECLARED`) for a form, table or action with no rule that is not covered by the entity's `view` and not listed in the access file's `public`. |
-| `denyMode: "disable"`, template parameters, proposed keys in `source.json` | Specified | Not built. |
+| Permission keys as template parameters | Specified | Not needed: rules live in the entity's access file, not on a form or table, so a template carries none. A rule for a section applies to every form whose template has that section id. |
+| `denyMode: "disable"`, proposed keys in `source.json` | Specified | Not built. |

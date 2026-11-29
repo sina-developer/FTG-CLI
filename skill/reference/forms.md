@@ -14,6 +14,8 @@ src/features/create-user/
   index.ts
 ```
 
+A form file that calls `fromTemplate(` instead of `defineForm(` is on a template: it lists its `fields` (edit labels, widgets and choices there), and its layout, sections and rules come from the template. See [templates.md](templates.md) before changing how it is arranged.
+
 Which file to edit:
 
 | To change | Edit |

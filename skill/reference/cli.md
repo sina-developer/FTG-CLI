@@ -80,7 +80,7 @@ Generating again without `--features` keeps the features chosen before.
 ftg validate --json
 ```
 
-Checks every model, API description, form, table and access file: unknown fields, widgets, cells and features, options that point at nothing, schemas that are not plain data, message keys missing from the catalog. `errors` fail the run (exit 1); `warnings` do not. `checked` counts what was looked at.
+Checks every model, API description, form, table, access file and template (and every screen on one): unknown fields, widgets, cells and features, options that point at nothing, schemas that are not plain data, message keys missing from the catalog. `errors` fail the run (exit 1); `warnings` do not. `checked` counts what was looked at.
 
 ## ftg access
 
@@ -100,13 +100,25 @@ ftg access sync --json                             # rebuild the index after mov
 
 A requirement is one key, all of several (`a+b`) or any of several (`a|b`). `{entity}`, `{field}`, `{operation}` and `{action}` are filled in. `ftg access set` with no rule flags is a wizard and needs a terminal: always pass flags.
 
+## ftg template
+
+```bash
+ftg template list --json                          # templates, versions, parameters, the screens on each (and their version), screens on none
+ftg template extract list-posts list-customers --name crud-list [--params title,status] [--description "…"] --json
+ftg template apply crud-list --feature list-posts,list-customers [--param editTo=/posts/{id}/edit] [--version 1] --json
+ftg template upgrade crud-list [--feature list-posts] [--to 2] [--param summary=excerpt] --json
+ftg template detach --feature list-posts --json   # back to a schema of its own that draws the same
+```
+
+One arrangement for many forms or tables. `extract` writes `src/ftg/templates/<name>.template.ts` and changes no screen; its result has the `apply` command for each. `apply` and `upgrade` rewrite the screen's `.form.ts` / `.table.ts` and list what changes on it (`changes`); a screen that does not fit is an error whose `fix` names the `--param` to pass, and `apply` then writes nothing at all. `--param` takes `name=value` pairs separated by commas, `feature:name=value` for one feature, and `amounts=net,tax` for a list of fields. All but `list` take `--dry-run`. Shapes, results and the workflow: [templates.md](templates.md).
+
 ## ftg doctor
 
 ```bash
 ftg doctor --json
 ```
 
-Checks the whole setup and writes nothing: `checks: [{ id, status: "ok" | "warn" | "fail", message, fix }]` and `summary`. Exit code 1 when a check fails. Ids: `config`, `package`, `peers`, `ui-file`, `ui-kit`, `styles`, `spec` (or `spec:<entity>` when its spec changed or is gone), `options`, `access`, `tests`, `preview`, `skill`, `next`, `validate`. Run it first when something does not render, and after upgrading ftg.
+Checks the whole setup and writes nothing: `checks: [{ id, status: "ok" | "warn" | "fail", message, fix }]` and `summary`. Exit code 1 when a check fails. Ids: `config`, `package`, `peers`, `ui-file`, `ui-kit`, `styles`, `spec` (or `spec:<entity>` when its spec changed or is gone), `options`, `access`, `tests`, `preview`, `skill`, `next`, `validate`, `templates` (screens on an old version of their template), `templates-unused`. Run it first when something does not render, and after upgrading ftg.
 
 ## ftg api diff
 

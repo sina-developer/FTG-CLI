@@ -14,7 +14,7 @@ import { hashText, loadSpec, type LoadedSpec } from "../openapi/load";
 import { findProjectRoot, loadConfig, statePath, type LoadedConfig } from "../project/config";
 import { dependencyAvailable } from "../project/detect";
 import { checkName, findFiles, importSpecifier, tsAliases } from "../project/layout";
-import { assertBaseUiAdaptable, inspectShadcn, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
+import { assertBaseUiAdaptable, inspectShadcn, planCustomTableUi, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
 import { CliError, EXIT, missingFlag, type CommandResult } from "../util/output";
 import { isUrl, kebab, relativePosix } from "../util/paths";
 import { commit, plan, writesOwnPath, type ConflictPolicy, type PlanItem, type PlannedFile } from "../write";
@@ -392,6 +392,8 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
     add(`${modelPath}.gen.ts`, modelGenFile(ir, specSource), "generated");
     add(`${modelPath}.ts`, modelFile(ir), "once");
     const entityIndex = add(path.join(dir, "index.ts"), entityIndexFile(ir), "once");
+    // What a form or table imports the model from: the model file, or the entity's public entry (`entityImports: "entry"`).
+    const modelImport = loaded.config.entityImports === "entry" ? dir : modelPath;
     expectedExports.push({ rel: entityIndex, name: modelExport(ir), line: entityIndexFile(ir).trim() });
 
     // Each form belongs to its own feature.
@@ -403,7 +405,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
       // The endpoint, request body and transforms are the feature's own API contract.
       add(path.join(featureDir, "api", `${view.feature}.api.gen.ts`), apiGenFile(ir, id, view, specSource), "generated");
       add(path.join(featureDir, "api", `${view.feature}.api.ts`), apiFile(view), "once");
-      const form = add(formPath, formFile(ir, id, view, importSpecifier(projectRoot, formPath, modelPath, true)), "editable");
+      const form = add(formPath, formFile(ir, id, view, importSpecifier(projectRoot, formPath, modelImport, true)), "editable");
       const component = add(uiPath, formUiFile(view), "once");
       const featureIndex = add(path.join(featureDir, "index.ts"), featureIndexFile(view), "once");
       expectedExports.push({ rel: featureIndex, name: view.componentName, line: featureIndexFile(view).split("\n")[0] as string });
@@ -427,7 +429,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
       const tablePath = path.join(featureDir, "model", `${view.feature}.table.ts`);
       add(path.join(featureDir, "api", `${view.feature}.api.gen.ts`), queryGenFile(entry.ir, view, specSource), "generated");
       add(path.join(featureDir, "api", `${view.feature}.api.ts`), queryFile(view), "once");
-      const tableRel = add(tablePath, tableFile(entry.ir, view, modelExport(ir), importSpecifier(projectRoot, tablePath, modelPath, true)), "editable");
+      const tableRel = add(tablePath, tableFile(entry.ir, view, modelExport(ir), importSpecifier(projectRoot, tablePath, modelImport, true)), "editable");
       const component = add(path.join(featureDir, "ui", `${view.componentFile}.tsx`), tableUiFile(view), "once");
       const featureIndex = add(path.join(featureDir, "index.ts"), tableIndexFile(view), "once");
       expectedExports.push({ rel: featureIndex, name: view.componentName, line: tableIndexFile(view).split("\n")[0] as string });
@@ -440,8 +442,10 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
 
   // Tables draw with more of the UI kit and need the table libraries.
   if (prepared.resources.some((resource) => resource.tables.length > 0)) {
-    let shadcn = inspectShadcn(projectRoot, { tables: true });
-    if (shadcn.missing.length > 0) {
+    // The project's own kit is never installed into: what it lacks is reported on ftg.ui.ts below.
+    const custom = loaded.config.ui.kit === "custom";
+    let shadcn = custom ? undefined : inspectShadcn(projectRoot, { tables: true });
+    if (shadcn && shadcn.missing.length > 0) {
       const args = ["add", ...shadcn.missing, "--yes"];
       if (!options.installShadcn || options.dryRun) {
         throw new CliError({
@@ -465,10 +469,11 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
         });
       }
     }
-    assertBaseUiAdaptable(projectRoot, shadcn, { tables: true });
+    if (shadcn) assertBaseUiAdaptable(projectRoot, shadcn, { tables: true });
     const uiPath = path.join(loaded.root, "ftg.ui.ts");
     if (existsSync(uiPath)) {
-      const kit = planTableUi(await readFile(uiPath, "utf8"), loaded.config.ui.importPath, shadcn.base);
+      const current = await readFile(uiPath, "utf8");
+      const kit = shadcn ? planTableUi(current, loaded.config.ui.importPath, shadcn.base) : planCustomTableUi(current, loaded.config.ui.importPath);
       if (kit.action === "upgrade") files.push({ path: uiPath, rel: rel(uiPath), content: kit.content, kind: "generated" });
       else if (kit.action === "manual") {
         testWarnings.push({

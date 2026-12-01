@@ -5,7 +5,7 @@ import { PACKAGE_NAME } from "../../core/version";
 import { configExists, configFile, CONFIG_FILE, findProjectRoot, loadConfig } from "../project/config";
 import { detectWorkspace, findGlobalCss, hasDependency, readPackageJson } from "../project/detect";
 import { findFiles } from "../project/layout";
-import { assertBaseUiAdaptable, inspectShadcn, runShadcn, shadcnCommand, uiFile } from "../project/shadcn";
+import { assertBaseUiAdaptable, customUiFile, inspectShadcn, runShadcn, shadcnCommand, uiFile } from "../project/shadcn";
 import { CliError, missingFlag, type CommandResult } from "../util/output";
 import { relativePosix } from "../util/paths";
 import { commit, plan, type PlannedFile } from "../write";
@@ -22,6 +22,10 @@ export type InitOptions = {
   locales?: string[];
   /** Also make sure the UI kit has what tables draw with. */
   tables?: boolean;
+  /** The UI kit: shadcn/ui (default), or the project's own kit, whose primitives come from `ui`. Chosen once. */
+  kit?: "shadcn" | "custom";
+  /** With `kit: "custom"`: the module that exports every primitive under its contract name, e.g. "@acme/ui/ftg". */
+  ui?: string;
   /** Run the shadcn CLI without asking (init and missing components). */
   installShadcn?: boolean;
   dryRun?: boolean;
@@ -148,14 +152,24 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
       defaultLocale: locales[0] as string,
       apis: { [api]: { conventions: `${root}/apis/${api}/conventions.ts` } },
       defaultApi: api,
-      ui: { kit: "shadcn", importPath: "@/components/ui" },
+      ui: options.kit === "custom" ? { kit: "custom", importPath: customKitModule(options.ui) } : { kit: "shadcn", importPath: "@/components/ui" },
       registry: { widgets: [], dataSources: [], transforms: [] },
     };
   }
+  if (options.kit === "shadcn" && config.ui.kit === "custom") {
+    throw new CliError({
+      code: "KIT_CHANGE",
+      message: `This project already uses its own UI kit (${config.ui.importPath}); --kit shadcn does not change that.`,
+      fix: "Change `ui` in ftg.config.ts and ftg.ui.ts by hand if the project moves to shadcn/ui.",
+    });
+  }
 
-  // shadcn/ui is required: it is what the forms are drawn with.
   const ran: string[] = [];
   const scope = { tables: options.tables === true || hasTables };
+  // A project with its own kit: no shadcn/ui. ftg.ui.ts imports every primitive from the kit's module.
+  if (config.ui.kit === "custom") return finishInit(options, projectRoot, pkg, config, customUiFile(config.ui.importPath, scope), ran);
+
+  // shadcn/ui is the default kit: it is what the forms are drawn with.
   let shadcn = inspectShadcn(projectRoot, scope);
   const ensure = async (what: "init" | "add", args: string[], components: string[]) => {
     const command = shadcnCommand(args);
@@ -205,6 +219,37 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
   // Base UI components are adapted in ftg.ui.ts; stop here if that cannot work, before writing anything.
   if (!options.dryRun) assertBaseUiAdaptable(projectRoot, shadcn, scope);
 
+  return finishInit(options, projectRoot, pkg, config, uiFile(config.ui.importPath, scope, shadcn.base), ran, {
+    installed: shadcn.installed,
+    importPath: shadcn.importPath,
+    base: shadcn.base,
+    missing: shadcn.missing,
+  });
+}
+
+/** The module a custom kit's primitives come from: required, an import specifier the project resolves. */
+function customKitModule(module: string | undefined): string {
+  if (!module) throw missingFlag("ui", "--kit custom needs the module your kit's primitives are imported from, for example --ui @acme/ui/ftg.");
+  if (/^\.{0,2}\//.test(module) || /\s/.test(module)) {
+    throw new CliError({
+      code: "INVALID_UI_MODULE",
+      message: `--ui must be an import specifier such as @acme/ui/ftg or @/components/ftg-kit, got "${module}".`,
+      fix: "Use the specifier the project's code imports the kit with; a relative path cannot work from ftg.ui.ts and from tests alike.",
+    });
+  }
+  return module;
+}
+
+/** Writes the files of init, the same for every kit, and says what is left to do. */
+async function finishInit(
+  options: InitOptions,
+  projectRoot: string,
+  pkg: ReturnType<typeof readPackageJson>,
+  config: FtgConfig,
+  uiContent: string,
+  ran: string[],
+  shadcn?: { installed: boolean; importPath: string; base: string; missing: string[] },
+): Promise<CommandResult> {
   const root = path.resolve(projectRoot, config.root);
   const file = (absolute: string, content: string): PlannedFile => ({
     path: absolute,
@@ -214,7 +259,7 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
   });
   const files: PlannedFile[] = [
     file(path.join(projectRoot, CONFIG_FILE), configFile(config)),
-    file(path.join(root, "ftg.ui.ts"), uiFile(config.ui.importPath, scope, shadcn.base)),
+    file(path.join(root, "ftg.ui.ts"), uiContent),
     ...Object.entries(config.apis).map(([, api]) => file(path.resolve(projectRoot, api.conventions), conventionsFile())),
     file(path.join(root, "registry", "index.ts"), registryFile()),
     file(path.join(root, "templates", ".gitkeep"), ""),
@@ -259,7 +304,8 @@ export async function runInit(options: InitOptions): Promise<CommandResult> {
     dryRun: options.dryRun === true,
     projectRoot,
     root: config.root,
-    shadcn: { installed: shadcn.installed, importPath: shadcn.importPath, base: shadcn.base, missing: shadcn.missing, ran },
+    kit: config.ui.kit,
+    ...(shadcn ? { shadcn: { ...shadcn, ran } } : {}),
     files: items.map((item) => ({ path: item.rel, action: item.action })),
     nextSteps,
   };

@@ -119,6 +119,7 @@ src/
 
 - **Model and API are separate.** The model is a single object with the entity's fields as the API returns them (`{ format, entity, schema, fields }`): no endpoints, no request bodies. Everything about one endpoint (method, path, request body shape, how form values map to and from it, validation error statuses) is the feature's api definition. A form names both: `model: userModel, operation: createUserApi`.
 - A feature imports its entity (`@/entities/user/model/user.model`, or a relative path when the project has no alias). Entities never import features.
+- A project whose lint lets a unit be imported only through its `index.ts` sets `entityImports: "entry"` in `ftg.config.ts`: forms and tables then import the model from the entity's public entry (`@/entities/user`), which exports it.
 - The feature name defaults to the operation name in kebab-case (`createUser` → `create-user`). `ftg create` asks and suggests it; `--feature createUser=register-user` sets it for scripts. The choice is remembered in `user.source.json`.
 - One feature holds one form. Putting a second operation into the same feature is refused with the fix.
 - The folders are templates in `ftg.config.ts` (`paths.feature`, `paths.entity`), set by `ftg init --features <dir> --entities <dir>`.
@@ -762,6 +763,16 @@ Forms are drawn with your project's own components through `ftg.ui.ts`, so they 
 Tables draw with a few more components (`table checkbox dropdown-menu badge skeleton dialog`). `ftg init --tables` installs them up front; otherwise `ftg generate table --install-shadcn` adds what is missing, and `ftg create` offers to.
 
 To move to another kit later (for example a company `@acme/ui` with the same components), change the imports in `ftg.ui.ts`. Nothing else imports the kit.
+
+### Your own UI kit
+
+A project that already has a design system can use it instead of shadcn/ui. Its kit exports every primitive of the contract under the contract's name (`Input`, `Select`, `SelectTrigger`, … and, for tables, `Table`, `Checkbox`, `DropdownMenu`, …), from one module:
+
+```bash
+ftg init --kit custom --ui @acme/ui/ftg
+```
+
+`ftg.config.ts` then records `ui: { kit: "custom", importPath: "@acme/ui/ftg" }`, and `ftg.ui.ts` imports the primitives from that module and checks them with `satisfies FtgUiContract`. No `components.json` is needed and the shadcn CLI never runs: not in `init`, not in `ftg generate table`, not in `ftg create`. When a project starts using tables, `ftg generate table` adds the table primitives to an `ftg.ui.ts` it wrote; an edited one is left alone, with `UI_KIT_INCOMPLETE` naming what to add. The kit is chosen once: a second `ftg init` keeps it, and `--kit shadcn` on a custom project is refused (`KIT_CHANGE`).
 
 ### Radix or Base UI
 

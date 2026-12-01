@@ -9,7 +9,7 @@ import { sketchForm } from "../gen/ascii";
 import { defaultLayout, layoutPresets } from "../gen/layouts";
 import { buildTableView, editFor, featureChoices, sketchTable, type TableView } from "../gen/table";
 import { buildList } from "../openapi/list";
-import { assertBaseUiAdaptable, inspectShadcn, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
+import { assertBaseUiAdaptable, inspectShadcn, planCustomTableUi, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
 import { listOperations } from "../openapi/ir";
 import { loadSpec } from "../openapi/load";
 import { findProjectRoot, loadConfig, readState } from "../project/config";
@@ -194,7 +194,8 @@ export async function runCreate(options: { cwd: string; dryRun?: boolean }): Pro
   const before = await previousFeatures(projectRoot, chosenTags);
 
   // Tables draw with more of the UI kit than forms; add what is missing before going on.
-  if (chosenTables.length > 0) {
+  // The project's own kit is never installed into; `ftg generate` reports what its ftg.ui.ts lacks.
+  if (chosenTables.length > 0 && loaded.config.ui.kit === "shadcn") {
     const kit = inspectShadcn(projectRoot, { tables: true });
     if (kit.missing.length > 0) {
       const args = ["add", ...kit.missing, "--yes"];
@@ -370,7 +371,11 @@ export async function runCreate(options: { cwd: string; dryRun?: boolean }): Pro
           try {
             // The page draws with ftg.ui.ts, so it needs the table components now rather than at the end.
             const uiPath = path.join(loaded.root, "ftg.ui.ts");
-            const kit = planTableUi(readFileSync(uiPath, "utf8"), loaded.config.ui.importPath, inspectShadcn(projectRoot).base);
+            const current = readFileSync(uiPath, "utf8");
+            const kit =
+              loaded.config.ui.kit === "custom"
+                ? planCustomTableUi(current, loaded.config.ui.importPath)
+                : planTableUi(current, loaded.config.ui.importPath, inspectShadcn(projectRoot).base);
             if (kit.action === "manual") throw new Error(`ftg.ui.ts was edited by hand and lacks the table components. Add: ${kit.lines.join(" ")}`);
             if (kit.action === "upgrade") {
               writeFileSync(uiPath, kit.content, "utf8");

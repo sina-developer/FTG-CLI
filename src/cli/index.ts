@@ -48,6 +48,11 @@ function printFiles(result: CommandResult) {
   }
 }
 
+function kitOf(value: string | undefined): "shadcn" | "custom" | undefined {
+  if (value === undefined || value === "shadcn" || value === "custom") return value;
+  throw new CliError({ code: "INVALID_KIT", message: `--kit must be shadcn or custom, got "${value}".`, fix: "Pass --kit shadcn, or --kit custom with --ui <module>." });
+}
+
 function printProblems(problems: Problem[] | undefined, mark: string) {
   for (const problem of problems ?? []) {
     console.log(`${mark} ${problem.file ? `${problem.file}: ` : ""}${problem.message}`);
@@ -67,6 +72,8 @@ const init = defineCommand({
     locales: { type: "string", description: "Comma-separated locales, the first is the default (default: en)" },
     "install-shadcn": { type: "boolean", description: "Run the shadcn CLI without asking when shadcn/ui or components are missing" },
     tables: { type: "boolean", description: "Also install the components tables draw with (table, checkbox, dropdown-menu, badge, skeleton, dialog)" },
+    kit: { type: "string", description: "UI kit: shadcn (default) or custom, the project's own kit, imported from --ui. Chosen once" },
+    ui: { type: "string", description: "With --kit custom: the module that exports every primitive under its contract name, e.g. @acme/ui/ftg" },
     skill: { type: "boolean", default: true, description: "Install the skill that teaches an AI assistant how to work with ftg in this project. Use --no-skill to skip" },
   },
   run: ({ args }) =>
@@ -82,6 +89,8 @@ const init = defineCommand({
           locales: args.locales?.split(",").map((locale) => locale.trim()).filter(Boolean),
           installShadcn: args["install-shadcn"],
           tables: args.tables,
+          kit: kitOf(args.kit),
+          ui: args.ui,
           skill: args.skill,
           dryRun: args["dry-run"],
           ask: isInteractive(args.json)

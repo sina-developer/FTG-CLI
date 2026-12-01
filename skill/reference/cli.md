@@ -15,8 +15,10 @@ An error result looks like `{ "ok": false, "errors": [{ "code", "message", "fix"
 Sets up a project once: checks shadcn/ui, writes `ftg.config.ts`, `src/ftg/ftg.ui.ts`, the registry and conventions files, and installs this skill.
 
 ```bash
-ftg init --json [--root src/ftg] [--features src/features] [--entities src/entities] [--api core] [--locales en,fa] [--install-shadcn] [--tables] [--no-skill] [--dry-run]
+ftg init --json [--root src/ftg] [--features src/features] [--entities src/entities] [--api core] [--locales en,fa] [--install-shadcn] [--tables] [--kit custom --ui @acme/ui/ftg] [--no-skill] [--dry-run]
 ```
+
+`--kit custom --ui <module>` uses the project's own kit instead of shadcn/ui: `ftg.ui.ts` imports every primitive, under its contract name, from that module, and no command ever runs the shadcn CLI. `result.kit` says which kit the project uses. Such projects often lint imports through a unit's `index.ts` only; `entityImports: "entry"` in `ftg.config.ts` makes forms and tables import the model from the entity entry.
 
 `--tables` also installs the components tables draw with. shadcn/ui on Radix and on Base UI both work: for Base UI (`"style": "base-…"` in components.json) `ftg.ui.ts` wraps a few components with adapters from `ftg/base-ui`. `result.shadcn.base` says which was found.
 

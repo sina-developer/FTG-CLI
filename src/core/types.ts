@@ -298,6 +298,12 @@ export type FtgConfig = {
    * makes a form import its model from `@acme/domain/entities/user/model/user.model`.
    */
   imports?: Record<string, string>;
+  /**
+   * Where generated forms and tables import their entity model from: "file" (default), the model file
+   * (`entities/user/model/user.model`); "entry", the entity's public entry (`entities/user`), for projects whose
+   * lint allows imports of a unit only through its index.ts. The entry exports the model.
+   */
+  entityImports?: "file" | "entry";
   /** Message catalogs folder, relative to the project root. */
   messages: string;
   locales: string[];

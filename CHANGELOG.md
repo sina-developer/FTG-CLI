@@ -2,6 +2,16 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.16.0
+
+Your own UI kit instead of shadcn/ui. Additive: a project on shadcn/ui behaves as before.
+
+- **`ftg init --kit custom --ui <module>`** sets a project up with its own kit. `ftg.config.ts` records `ui: { kit: "custom", importPath }`; `ftg.ui.ts` imports every primitive under its contract name from that one module and checks it with `satisfies FtgUiContract`. No `components.json` is needed.
+- **No shadcn step for a custom kit**: `ftg generate table` and `ftg create` never inspect or install shadcn/ui components for it. The table primitives are added to an `ftg.ui.ts` ftg wrote; an edited one is left alone, and `UI_KIT_INCOMPLETE` names what to add. `ftg doctor` already skipped the shadcn checks for a custom kit.
+- The kit is chosen once. A second `ftg init` keeps it; `--kit shadcn` on a custom project is refused with `KIT_CHANGE`. `--ui` must be an import specifier (`INVALID_UI_MODULE` for a relative path).
+- The init result has `kit`; `shadcn` is present only for a shadcn/ui project.
+- **`entityImports: "entry"`** in `ftg.config.ts`: generated forms and tables import their model from the entity's public entry (`entities/user`) instead of the model file, for projects whose lint allows a unit to be imported only through its `index.ts`. Default `"file"`: generated code is unchanged.
+
 ## 0.15.0
 
 Templates: one arrangement for many forms or tables. Additive: a project without templates behaves as before, and a form or table that uses one is an ordinary schema to the engines.

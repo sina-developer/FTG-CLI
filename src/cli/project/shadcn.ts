@@ -205,6 +205,39 @@ ${members}
 `;
 }
 
+/**
+ * The injected UI kit of a project with its own kit (`ui.kit: "custom"`): every primitive is a named
+ * export of one module, under its contract name. No shadcn/ui is involved; TypeScript checks the kit
+ * against the contract here.
+ */
+export function customUiFile(importPath: string, scope: UiScope = {}): string {
+  const primitives = requiredPrimitives(scope);
+  const list = primitives.map((primitive) => `  ${primitive},`).join("\n");
+  return `// Written by \`ftg init --kit custom\`. This is the only place ftg touches your UI kit: forms draw with
+// whatever is listed here. Each primitive is a named export of ${importPath}.
+// A missing component or incompatible props fail type-checking here, not in production.
+import type { FtgUiContract } from "${PACKAGE_NAME}";
+import {
+${list}
+} from "${importPath}";
+
+export const ui = {
+${list}
+} satisfies FtgUiContract;
+`;
+}
+
+/** What to do about a custom kit's `ftg.ui.ts` when the project starts using tables. */
+export function planCustomTableUi(current: string, importPath: string): UiFilePlan {
+  if (/\bTableRow\b/.test(current) && /\bDropdownMenuItem\b/.test(current)) return { action: "ok" };
+  const normalize = (text: string) => text.replace(/\r\n/g, "\n").trim();
+  if (normalize(current) === normalize(customUiFile(importPath))) return { action: "upgrade", content: customUiFile(importPath, { tables: true }) };
+  return {
+    action: "manual",
+    lines: [`import { ${tablePrimitives.join(", ")} } from "${importPath}";`, `and add to the ui object: ${tablePrimitives.join(", ")}`],
+  };
+}
+
 export function shadcnCommand(args: string[]): string {
   return `npx shadcn@latest ${args.join(" ")}`;
 }

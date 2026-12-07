@@ -108,6 +108,63 @@ export function setProjectImports(projectRoot: string, imports: Record<string, s
     .sort((a, b) => b.dir.length - a.dir.length);
 }
 
+/** How generated files import each other: by relative path (the default) or by the project's tsconfig alias. */
+export type ImportStyle = "relative" | "alias";
+let importStyle: ImportStyle = "relative";
+
+/** Called when the project's config is loaded. */
+export function setImportStyle(style: ImportStyle | undefined): void {
+  importStyle = style ?? "relative";
+}
+
+const LOCAL_IMPORT = /(\bfrom\s+|\bimport\s+|\bimport\(\s*|\bvi\.mock\(\s*|\bjest\.mock\(\s*)(["'])(\.{1,2}\/[^"']*)\2/g;
+const IMPORT_LINE = /^import\s[^;]*?from\s+["']([^"']+)["'];?$|^import\s+["']([^"']+)["'];?$/;
+
+/**
+ * A generated file as the project writes it. With `importStyle: "alias"` every relative import becomes the
+ * project's alias (`@/features/x/model/x.form`), and the imports of packages come first, then a blank line, then
+ * the project's own. With the default style the file is unchanged. Throws ALIAS_MISSING when a target lies
+ * outside every alias of the project's tsconfig.
+ */
+export function localizeImports(projectRoot: string, file: string, content: string): string {
+  if (importStyle !== "alias") return content;
+  const aliases = tsAliases(projectRoot);
+  const rewritten = content.replace(LOCAL_IMPORT, (_match, lead: string, quote: string, specifier: string) => {
+    const target = path.resolve(path.dirname(file), specifier);
+    const alias = aliases.find((entry) => {
+      const inside = path.relative(entry.dir, target);
+      return !inside.startsWith("..") && !path.isAbsolute(inside);
+    });
+    if (!alias) {
+      throw new CliError({
+        code: "ALIAS_MISSING",
+        message: `importStyle is "alias", but ${path.relative(projectRoot, target).split(path.sep).join("/")} is outside every path alias of the project's tsconfig.`,
+        fix: 'Add an alias to tsconfig.json (`"paths": { "@/*": ["./src/*"] }`), or remove importStyle from ftg.config.ts.',
+      });
+    }
+    return `${lead}${quote}${alias.prefix}/${path.relative(alias.dir, target).split(path.sep).join("/")}${quote}`;
+  });
+  return groupImports(rewritten, aliases.map((alias) => alias.prefix));
+}
+
+/** Puts a blank line between the imports of packages and the project's own (alias) imports, in the leading block. */
+function groupImports(content: string, prefixes: string[]): string {
+  const lines = content.split("\n");
+  const own = (specifier: string) => prefixes.some((prefix) => specifier === prefix || specifier.startsWith(`${prefix}/`));
+  let previous: boolean | undefined;
+  const out: string[] = [];
+  for (const line of lines) {
+    const match = IMPORT_LINE.exec(line);
+    if (match) {
+      const local = own((match[1] ?? match[2]) as string);
+      if (previous === false && local && out[out.length - 1] !== "") out.push("");
+      previous = local;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
 /** The same folders as import aliases, for loading the project's files. */
 export function projectImportAliases(): Record<string, string> {
   return Object.fromEntries(mapped.map((entry) => [entry.name, entry.dir]));

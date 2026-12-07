@@ -304,6 +304,12 @@ export type FtgConfig = {
    * lint allows imports of a unit only through its index.ts. The entry exports the model.
    */
   entityImports?: "file" | "entry";
+  /**
+   * How generated files import the project's own files: "relative" (default, `../model/x.form`) or "alias", the
+   * tsconfig path alias (`@/features/x/model/x.form`), with package imports first and a blank line before the
+   * project's own. For projects whose lint forbids relative imports. "alias" needs a `paths` alias in tsconfig.json.
+   */
+  importStyle?: "relative" | "alias";
   /** Message catalogs folder, relative to the project root. */
   messages: string;
   locales: string[];

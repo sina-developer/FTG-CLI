@@ -13,7 +13,7 @@ import { buildList, type ListIR } from "../openapi/list";
 import { hashText, loadSpec, type LoadedSpec } from "../openapi/load";
 import { findProjectRoot, loadConfig, statePath, type LoadedConfig } from "../project/config";
 import { dependencyAvailable } from "../project/detect";
-import { checkName, findFiles, importSpecifier, tsAliases } from "../project/layout";
+import { checkName, findFiles, importSpecifier, localizeImports, tsAliases } from "../project/layout";
 import { assertBaseUiAdaptable, inspectShadcn, planCustomTableUi, planTableUi, runShadcn, shadcnCommand } from "../project/shadcn";
 import { CliError, EXIT, missingFlag, type CommandResult } from "../util/output";
 import { isUrl, kebab, relativePosix } from "../util/paths";
@@ -383,7 +383,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
     const add = (absolute: string, content: string, kind: PlannedFile["kind"]) => {
       const relative = rel(absolute);
       mine.add(relative);
-      files.push({ path: absolute, rel: relative, content, kind, recordedHash: previous?.files[relative] });
+      files.push({ path: absolute, rel: relative, content: localizeImports(projectRoot, absolute, content), kind, recordedHash: previous?.files[relative] });
       return relative;
     };
 
@@ -394,7 +394,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
     const entityIndex = add(path.join(dir, "index.ts"), entityIndexFile(ir), "once");
     // What a form or table imports the model from: the model file, or the entity's public entry (`entityImports: "entry"`).
     const modelImport = loaded.config.entityImports === "entry" ? dir : modelPath;
-    expectedExports.push({ rel: entityIndex, name: modelExport(ir), line: entityIndexFile(ir).trim() });
+    expectedExports.push({ rel: entityIndex, name: modelExport(ir), line: localizeImports(projectRoot, path.join(dir, "index.ts"), entityIndexFile(ir)).trim() });
 
     // Each form belongs to its own feature.
     for (const id of resource.requested) {
@@ -408,7 +408,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
       const form = add(formPath, formFile(ir, id, view, importSpecifier(projectRoot, formPath, modelImport, true)), "editable");
       const component = add(uiPath, formUiFile(view), "once");
       const featureIndex = add(path.join(featureDir, "index.ts"), featureIndexFile(view), "once");
-      expectedExports.push({ rel: featureIndex, name: view.componentName, line: featureIndexFile(view).split("\n")[0] as string });
+      expectedExports.push({ rel: featureIndex, name: view.componentName, line: localizeImports(projectRoot, path.join(featureDir, "index.ts"), featureIndexFile(view)).split("\n")[0] as string });
       Object.assign(messages, view.messages);
       let test: string | undefined;
       if (runner) {
@@ -432,7 +432,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
       const tableRel = add(tablePath, tableFile(entry.ir, view, modelExport(ir), importSpecifier(projectRoot, tablePath, modelImport, true)), "editable");
       const component = add(path.join(featureDir, "ui", `${view.componentFile}.tsx`), tableUiFile(view), "once");
       const featureIndex = add(path.join(featureDir, "index.ts"), tableIndexFile(view), "once");
-      expectedExports.push({ rel: featureIndex, name: view.componentName, line: tableIndexFile(view).split("\n")[0] as string });
+      expectedExports.push({ rel: featureIndex, name: view.componentName, line: localizeImports(projectRoot, path.join(featureDir, "index.ts"), tableIndexFile(view)).split("\n")[0] as string });
       Object.assign(messages, view.messages);
       // Beside the component, like a form's test.
       const tableTest = runner ? add(path.join(featureDir, "ui", `${view.componentFile}.test.tsx`), buildTableTest(entry.ir, view, runner), "editable") : undefined;
@@ -519,7 +519,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
     const planned = planOptions(spec, name, api, wantedSources.get(name));
     if (!planned) continue;
     const file = path.join(loaded.layout.entityDir(checkName("entity", planned.entity)), "api", `${planned.fileName}.ts`);
-    files.push({ path: file, rel: rel(file), content: optionsGenFile(planned, specSource), kind: "generated" });
+    files.push({ path: file, rel: rel(file), content: localizeImports(projectRoot, file, optionsGenFile(planned, specSource)), kind: "generated" });
     optionFiles.set(file, { exportName: planned.exportName, name });
     generatedSources.push({ name, operation: planned.def.operation, file: rel(file) });
     testWarnings.push(...planned.warnings);
@@ -528,7 +528,7 @@ export async function runGenerate(options: GenerateOptions): Promise<CommandResu
   const firstOptions = optionFiles.size > 0 && !existsSync(optionsIndex);
   if (optionFiles.size > 0) {
     const entries = [...optionFiles.entries()].map(([file, known]) => ({ exportName: known.exportName, specifier: importSpecifier(projectRoot, optionsIndex, file.replace(/\.ts$/, ""), true) }));
-    files.push({ path: optionsIndex, rel: rel(optionsIndex), content: optionsIndexFile(entries), kind: "generated" });
+    files.push({ path: optionsIndex, rel: rel(optionsIndex), content: localizeImports(projectRoot, optionsIndex, optionsIndexFile(entries)), kind: "generated" });
   }
   const loadable = new Set([...[...optionFiles.values()].map((known) => known.name), ...(loaded.config.registry?.dataSources ?? [])]);
   const unregistered = [...wantedSources.keys()].filter((name) => !loadable.has(name)).sort();

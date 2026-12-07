@@ -7,7 +7,7 @@ import type { FtgConfig } from "../../core/types";
 import { PACKAGE_NAME } from "../../core/version";
 import { CliError } from "../util/output";
 import { printTs } from "../util/print-ts";
-import { DEFAULT_PATHS, layoutOf, projectImportAliases, setProjectImports, tsAliases, type Layout } from "./layout";
+import { DEFAULT_PATHS, layoutOf, projectImportAliases, setImportStyle, setProjectImports, tsAliases, type Layout } from "./layout";
 
 export const CONFIG_FILE = "ftg.config.ts";
 
@@ -106,6 +106,7 @@ export async function loadConfig(projectRoot: string): Promise<LoadedConfig> {
     if (!config.apis || typeof config.apis !== "object" || Object.keys(config.apis).length === 0) problems.push("`apis` must name at least one API");
     else if (!config.apis[config.defaultApi]) problems.push(`\`defaultApi\` ("${config.defaultApi}") must be one of the names in \`apis\``);
     if (!Array.isArray(config.locales) || !config.locales.includes(config.defaultLocale)) problems.push("`defaultLocale` must be listed in `locales`");
+    if (config.importStyle !== undefined && config.importStyle !== "relative" && config.importStyle !== "alias") problems.push('`importStyle` must be "relative" or "alias"');
   }
   if (problems.length > 0 || !config) {
     throw new CliError({
@@ -119,6 +120,8 @@ export async function loadConfig(projectRoot: string): Promise<LoadedConfig> {
   setProjectWidgets(config.registry?.widgets);
   // And imports files of a shared package the way the project does.
   setProjectImports(projectRoot, config.imports);
+  // And writes imports between its own files the way the project does.
+  setImportStyle(config.importStyle);
   // A config without path templates gets the default feature/entity layout.
   config.paths = { ...DEFAULT_PATHS, ...config.paths };
   return {

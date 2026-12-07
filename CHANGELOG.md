@@ -2,6 +2,13 @@
 
 Versioning follows semver, with the rules in [docs/adding-a-widget.md](docs/adding-a-widget.md): new widgets, transforms and optional keys are minor releases; nothing released is removed or renamed outside a major.
 
+## 0.17.0
+
+Imports by absolute path. Additive: a project without the new key gets the same files as before.
+
+- **`importStyle: "alias"`** in `ftg.config.ts`: every import between the project's files that ftg writes (models, API contracts, forms, tables, components, tests, feature and entity entries, option loaders) uses the project's tsconfig alias (`@/features/list-users/model/list-users.table`) instead of a relative path, for projects whose lint forbids relative imports. The imports of packages come first, then a blank line, then the project's own. Default `"relative"`: generated code is unchanged.
+- `ALIAS_MISSING` when a file ftg writes lies outside every `paths` alias of tsconfig.json, with the alias to add. An `importStyle` other than `"relative"` or `"alias"` is `CONFIG_INVALID`.
+
 ## 0.16.0
 
 Your own UI kit instead of shadcn/ui. Additive: a project on shadcn/ui behaves as before.

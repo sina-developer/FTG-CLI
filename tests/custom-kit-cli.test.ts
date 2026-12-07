@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runDoctor } from "../src/cli/actions/doctor";
 import { runGenerate } from "../src/cli/actions/generate";
 import { runInit } from "../src/cli/actions/init";
+import { runValidate } from "../src/cli/actions/validate";
 import { customUiFile, planCustomTableUi } from "../src/cli/project/shadcn";
 import { CliError } from "../src/cli/util/output";
 import { tablePrimitives } from "../src/core/ui-contract";
@@ -104,5 +105,64 @@ describe("where forms and tables import their model from", () => {
     expect(read(entry, "src/features/list-users/model/list-users.table.ts")).toMatch(/from "[^"]*entities\/user";/);
     // The entry exports what they import.
     expect(read(entry, "src/entities/user/index.ts")).toMatch(/export \{ userModel \}/);
+  });
+});
+
+describe("importStyle: alias", () => {
+  /** Every generated file, relative path → content. */
+  function generated(dir: string): Record<string, string> {
+    const files: Record<string, string> = {};
+    const walk = (folder: string) => {
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        const full = path.join(folder, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.tsx?$/.test(entry.name)) files[path.relative(dir, full).split(path.sep).join("/")] = readFileSync(full, "utf8");
+      }
+    };
+    walk(path.join(dir, "src", "features"));
+    walk(path.join(dir, "src", "entities"));
+    return files;
+  }
+
+  async function aliasProject(): Promise<string> {
+    const dir = ownKitProject();
+    await runInit({ cwd: dir, kit: "custom", ui: "@acme/ui/ftg", skill: false });
+    const config = path.join(dir, "ftg.config.ts");
+    writeFileSync(config, read(dir, "ftg.config.ts").replace("defineConfig({", 'defineConfig({\n  importStyle: "alias",'));
+    return dir;
+  }
+
+  it("writes every import between the project's files through the tsconfig alias, packages first", async () => {
+    const dir = await aliasProject();
+    const result = await runGenerate({ cwd: dir, from: "openapi/core-api.yaml", operations: ["createUser"], tables: ["listUsers"], tests: true });
+    expect(result.ok).toBe(true);
+    const files = generated(dir);
+    expect(Object.keys(files).length).toBeGreaterThan(10);
+    for (const [file, content] of Object.entries(files)) {
+      expect(content, file).not.toMatch(/from ["']\.{1,2}\//);
+      expect(content, file).not.toMatch(/import\(["']\.{1,2}\//);
+    }
+    expect(files["src/features/create-user/model/create-user.form.ts"]).toContain('from "@/features/create-user/api/create-user.api";');
+    expect(files["src/features/list-users/index.ts"]).toContain('from "@/features/list-users/ui/list-users-table";');
+    expect(files["src/entities/user/model/user.model.ts"]).toContain('from "@/entities/user/model/user.model.gen";');
+    // A blank line separates the package imports from the project's own.
+    expect(files["src/features/list-users/ui/list-users-table.tsx"]).toMatch(/from "ftg\/table";\n\nimport \{ listUsersTable \} from "@\/features\/list-users\/model\/list-users.table";/);
+    expect((await runValidate({ cwd: dir })).ok).toBe(true);
+  });
+
+  it("leaves relative imports as they are by default", async () => {
+    const dir = ownKitProject();
+    await runInit({ cwd: dir, kit: "custom", ui: "@acme/ui/ftg", skill: false });
+    await runGenerate({ cwd: dir, from: "openapi/core-api.yaml", operations: ["createUser"], tables: [], tests: false });
+    expect(read(dir, "src/features/create-user/model/create-user.form.ts")).toContain('from "../api/create-user.api";');
+  });
+
+  it("needs an alias in tsconfig.json, and refuses an unknown style", async () => {
+    const dir = await aliasProject();
+    writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {} }));
+    expect(await problem(runGenerate({ cwd: dir, from: "openapi/core-api.yaml", operations: ["createUser"], tables: [], tests: false }))).toMatchObject({ code: "ALIAS_MISSING" });
+    const config = path.join(dir, "ftg.config.ts");
+    writeFileSync(config, read(dir, "ftg.config.ts").replace('importStyle: "alias"', 'importStyle: "absolute"'));
+    expect(await problem(runGenerate({ cwd: dir, from: "openapi/core-api.yaml", operations: ["createUser"], tables: [], tests: false }))).toMatchObject({ code: "CONFIG_INVALID" });
   });
 });
